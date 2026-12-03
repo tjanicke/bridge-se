@@ -1505,7 +1505,9 @@ textarea{width:100%;min-height:160px;font:12px var(--f-mono);background:var(--bg
       for (let e = 0; e < ne; e++) { const a = Math.max(x[e], supX[si]), b = Math.min(x[e + 1], supX[si + 1]); if (b > a) { const P = props[eSec[e]]; sum += deck.n * (P.s.I + P.s.A * P.eg ** 2) * (b - a); } }
       return sum / L;
     });
-    const EL = m.ext && m.ext.ll ? m.ext.ll : null, EF = m.ext && m.ext.fl ? m.ext.fl : null;
+    // a system analysis gives one live load envelope per case: the design load (ext.ll), the permit (ext.llPermit) and the
+    // pedestrian bridge's maintenance vehicle alone, for its rating (ext.llH)
+    const EL = m.ext ? (llc.kind === 'permit' ? m.ext.llPermit : llc.kind === 'H' ? m.ext.llH : m.ext.ll) || null : null, EF = m.ext && m.ext.fl ? m.ext.fl : null;
     for (let i = 0; i < nn; i++) {
       const s = x[i];
       const neg = uni.M[i] < -1e-9;
@@ -1590,7 +1592,7 @@ textarea{width:100%;min-height:160px;font:12px var(--f-mono);background:var(--bg
     }
     // ---- pedestrian bridges: deflection under unfactored pedestrian load ≤ L/360 (Guide Spec 5); vertical frequency (Guide Spec 6)
     let vibration = null;
-    if (llc.kind === 'ped') {
+    if (llc.kind === 'ped' && !(m.ext && m.ext.ll)) { // a system analysis checks its own deflection (and frequency)
       const loadNodes = [];
       spans.forEach((L, i) => { for (let q = 0.25; q <= 0.7501; q += 0.02) loadNodes.push(nodeAt(supX[i] + q * L)); }); // search 0.25L–0.75L
       const uniq = [...new Set(loadNodes)];
@@ -3473,7 +3475,7 @@ textarea{width:100%;min-height:160px;font:12px var(--f-mono);background:var(--bg
    at a 75-year single-lane ADTT of 960 or more, else Fatigue II); strength (6.10.10.4): between the point of largest
    positive LL+IM moment in each span and each adjacent support, n = P / Qr with P = Pp at an end support and Pp + Pn at an
    interior one (and the radial component P L / R on a curve); 6d <= p <= the maximum pitch. Radial fatigue shear on curved
-   or skewed girders (6.10.10.1.2-4, -5) is not included.
+   or skewed girders over 20° (6.10.10.1.2-4, -5) is added as √(Vfat² + Ffat²).
    svg(model, res, opt): the elevation, drawn to the given width (or to a host's x scale), with plates labeled, section
    changes, bearings, cross-frames and the stud zones. Colors are the host page's CSS tokens, so it follows the theme. */
 (function (root) {
@@ -3506,11 +3508,32 @@ textarea{width:100%;min-height:160px;font:12px var(--f-mono);background:var(--bg
     const Zr = inf ? 5.5 * d * d : Math.max(0.01, (34.5 - 4.28 * Math.log10(Math.max(1, N))) * d * d), gam = inf ? 1.75 : 0.8;
     Object.assign(out, { Zr, combo: inf ? 'Fatigue I' : 'Fatigue II', gamma: gam, N: inf ? null : N });
     // fatigue pitch at each point (both sides of a support)
+    // radial fatigue shear (6.10.10.1.2-3 to -6), for a curved span or a skew over 20°: Vsr = √(Vfat² + Ffat²), Ffat the
+    // larger of Ffat1 = Abot σflg ℓ / (w R) (curvature: σflg the bottom flange's fatigue stress range, ℓ the brace spacing)
+    // and Ffat2 = Frc / w (Frc the cross-frame force range at the top flange: opt.Frc(x) from a system analysis, else 25 kip);
+    // w = 48 in., 24 in. at end supports
+    const sup0 = res.supX, last0 = sup0.length - 1, br = (res.braces || []).slice().sort((a, b) => a - b), skew = Math.abs(+opt.skew || 0);
+    const radOf = x => { for (let i = 0; i < last0; i++) if (x <= sup0[i + 1] + 1e-6) return opt.R && isFinite(opt.R[i]) && opt.R[i] ? Math.abs(opt.R[i]) : null; return null; };
+    const lOf = x => { let a = 0, b = sup0[last0]; br.forEach(v => { if (v <= x + 1e-6) a = v; }); for (let k = br.length - 1; k >= 0; k--) if (br[k] >= x - 1e-6 && br[k] > a + 1e-6) b = br[k]; return Math.max(0, b - a); };
+    let radial = false;
     const pf = res.pois.map(p => {
-      const dV = Math.max(...(p.FV || [[0, 0]]).map(v => (v[0] || 0) - (v[1] || 0)));
-      let best = Infinity; (p.secs || []).forEach(id => { const P = res.secTable.find(t => t.id === id), q = P && qOf(P); if (!q || !(dV > 0)) return; const Vsr = gam * dV * q.Q / q.I; best = Math.min(best, n * Zr / Vsr); });
-      return { x: p.x, p: best, dV };
+      const dV = Math.max(...(p.FV || [[0, 0]]).map(v => (v[0] || 0) - (v[1] || 0))), Rr = radOf(p.x), use = !!Rr || skew > 20 + 1e-9;
+      const w = Math.abs(p.x - sup0[0]) < 0.01 || Math.abs(p.x - sup0[last0]) < 0.01 ? 24 : 48;
+      let best = Infinity, F1 = 0, F2 = 0;
+      if (!(adtt > 0)) return { x: p.x, p: Infinity, dV, F1, F2 }; // no fatigue load (a pedestrian bridge): strength alone
+      (p.secs || []).forEach(id => { const P = res.secTable.find(t => t.id === id), q = P && qOf(P); if (!q) return;
+        let Ff = 0;
+        if (use) {
+          const dM = Math.abs((p.FMpos || 0) - (p.FMneg || 0)), sfl = gam * dM * 12 / P.P.sn.Sbot, Ab = P.P.g.bb * P.P.g.tb;
+          F1 = Rr ? Ab * sfl * lOf(p.x) / (w * Rr) : 0;
+          // a function gives the unfactored range (factored here), a number the factored one
+          const Frc = typeof opt.Frc === 'function' ? gam * opt.Frc(p.x) : +opt.Frc > 0 ? +opt.Frc : 25; F2 = Frc / w;
+          Ff = Math.max(F1, F2);
+        }
+        const Vf = gam * dV * q.Q / q.I, Vsr = Math.hypot(Vf, Ff); if (Ff > 0) radial = true; if (Vsr > 0) best = Math.min(best, n * Zr / Vsr); });
+      return { x: p.x, p: best, dV, F1, F2 };
     });
+    out.pf = pf;
     // strength regions (6.10.10.4): per span, from each support to the point of largest positive LL+IM moment
     const fc = +model.deck.fc || 4, nMod = +model.deck.n || 8, Ec = 29000 / nMod, Qn = Math.min(0.5 * Asc * Math.sqrt(fc * Ec), Asc * opt.Fu), Qr = 0.85 * Qn;
     const beff = +model.deck.beff || 0, ts = +model.deck.ts || 0, sup = res.supX, L = sup[sup.length - 1], last = sup.length - 1;
@@ -3554,6 +3577,8 @@ textarea{width:100%;min-height:160px;font:12px var(--f-mono);background:var(--bg
     const bt = Math.min(...res.secTable.map(t => t.P.g.bt)), need = (n - 1) * 4 * d + d + 2;
     if (bt < need) notes.push(`${n} studs across a ${frac(bt)} in. top flange: 4d apart and 1 in. from the edges needs ${frac(need)} in.`);
     notes.push(`${out.combo}: Zr = ${(Zr).toFixed(2)} kip per stud${inf ? '' : ', N = ' + N.toExponential(2)}; Qr = ${Qr.toFixed(1)} kip.`);
+    out.radial = radial;
+    if (radial) { const f1 = Math.max(...pf.map(q => q.F1)), f2 = Math.max(...pf.map(q => q.F2)); notes.push(`Radial fatigue shear included (${opt.R && opt.R.some(r => r) ? 'curved' : 'skew over 20°'}): Ffat up to ${Math.max(f1, f2).toFixed(2)} kip/in.${f1 > 0 ? ' (curvature ' + f1.toFixed(2) + ')' : ''}${typeof opt.Frc === 'function' ? ', cross-frame force ranges from the grid' : ', Frc = ' + (+opt.Frc > 0 ? +opt.Frc : 25) + ' kip'}.`); }
     return out;
   }
 
@@ -5786,12 +5811,12 @@ function renderElev(){
   const ids=model.sections.map(s=>s.id), col=id=>SEC_COLORS[ids.indexOf(id)%SEC_COLORS.length];
   // plates, bearings, cross-frames and shear studs (shared with the grillage: LGElev); studs only on a composite girder
   const cfg=studCfg(), comp=model.deck&&+model.deck.ts>0&&kindOf(model)!=='tub'&&!(model.code&&model.code.edition==='LFD');
-  let st=null; try{ st=comp&&window.LGElev?LGElev.studs(model,res,cfg):null; }catch(e){ st=null; }
+  let st=null; try{ st=comp&&window.LGElev?LGElev.studs(model,res,Object.assign({skew:+((model.df||{}).skew)||0},cfg)):null; }catch(e){ st=null; }
   $('elev').innerHTML=window.LGElev?LGElev.svg(model,res,{width:VBW,X,studs:st,sel:selI!=null?res.pois[selI].x:null}):'';
   $('secLegend').innerHTML=model.sections.map(sc=>`<span><i style="background:${col(sc.id)};height:8px"></i>${esc(sc.id)} ${esc(sc.name||'')}</span>`).join('')+`<span><i style="background:var(--ink);opacity:.55;width:2px;height:10px"></i>Cross-frame</span>`;
   const bar=document.querySelector('.studbar'); if(bar) bar.hidden=!comp;
   $('studD').value=String(cfg.d); $('studN').value=cfg.n; $('studP').value=cfg.pmax;
-  $('studOut').innerHTML=st&&st.zones.length?`<p class="hint" style="margin:8px 0 4px">Pitch from fatigue (6.10.10.1.2) and strength (6.10.10.4), whichever is closer, rounded down to a 3 in. step (a quarter inch near 6d) and grouped into zones no shorter than a fifth of the span; at least 6d, at most the pitch above (AASHTO allows 48 in.). ${esc(st.notes.join(' '))} Radial fatigue shear on curved or skewed girders is not included.</p><div class="tbl-wrap">${LGElev.zoneTable(st)}</div>`
+  $('studOut').innerHTML=st&&st.zones.length?`<p class="hint" style="margin:8px 0 4px">Pitch from fatigue (6.10.10.1.2) and strength (6.10.10.4), whichever is closer, rounded down to a 3 in. step (a quarter inch near 6d) and grouped into zones no shorter than a fifth of the span; at least 6d, at most the pitch above (AASHTO allows 48 in.). ${esc(st.notes.join(' '))} On a skew over 20° the radial fatigue shear adds with Frc = 25 kip (6.10.10.1.2-5, without a refined analysis).</p><div class="tbl-wrap">${LGElev.zoneTable(st)}</div>`
     +`<div class="tbl-wrap"><table class="res"><thead><tr><th class="l">Strength region</th><th>From, ft</th><th>To, ft</th><th>P, kip</th><th>n required</th><th>n provided</th></tr></thead><tbody>${st.regions.map(r=>`<tr><td class="l">Span ${r.span}${r.interior?', to the pier':''}</td><td>${fmt(r.x0,2)}</td><td>${fmt(r.x1,2)}</td><td>${fmt(r.P,0)}</td><td>${fmt(r.nReq,1)}</td><td${r.ok?'':' class="neg"'}>${fmt(r.nProv,0)}</td></tr>`).join('')}</tbody></table></div>`:'';
 }
 ['studD','studN','studP'].forEach(id=>{ const el=$(id); if(!el) return; el.addEventListener('change',()=>{ model.studs={ d:+$('studD').value, n:+$('studN').value, pmax:+$('studP').value }; saveModel(); if(res) renderElev(); }); });

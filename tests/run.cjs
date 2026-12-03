@@ -73,6 +73,13 @@ guard('Steel Line Girder', () => {
       { const p = r.pois.find(q => q.x > 5 && q.x < 15), P = r.secTable.find(t => t.id === p.secs[0]).P, Ad = P.sn.A - P.s.A, yd = (P.sn.yb * P.sn.A - P.s.yb * P.s.A) / Ad, Q = Ad * (yd - P.sn.yb), dV = Math.max(...p.FV.map(v => v[0] - v[1]));
         const pf = 3 * st.Zr * P.sn.I / (st.gamma * dV * Q), z = st.zones.find(q => p.x >= q.x0 && p.x <= q.x1);
         is('studs: the zone pitch there is within the fatigue pitch n Zr I / (γ ΔV Q)', z.p <= pf + 1e-9, true); }
+      { const st2 = SC.LGElev.studs(m, r, { d: 0.875, n: 3, pmax: 24, skew: 30 }), p = r.pois.find(q => q.x > 5 && q.x < 15), P = r.secTable.find(t => t.id === p.secs[0]).P;
+        const Ad = P.sn.A - P.s.A, yd = (P.sn.yb * P.sn.A - P.s.yb * P.s.A) / Ad, Q = Ad * (yd - P.sn.yb), dV = Math.max(...p.FV.map(v => v[0] - v[1])), Vf = st2.gamma * dV * Q / P.sn.I;
+        near('studs, 30° skew: fatigue pitch with the radial shear, n Zr / √(Vfat² + (25/48)²), in.', st2.pf.find(q => q.x === p.x).p, 3 * st2.Zr / Math.hypot(Vf, 25 / 48), 1e-9, '6.10.10.1.2-3, -5, Frc 25 kip');
+        is('studs, 30° skew: the radial term only tightens the pitch; none under 20°', st2.radial && !st.radial && st2.pf.every((q, k) => q.p <= st.pf[k].p + 1e-9), true); }
+      { const st3 = SC.LGElev.studs(m, r, { R: [500, 500], Frc: 0.001 }), p = r.pois.find(q => q.x > 25 && q.x < 35), P = r.secTable.find(t => t.id === p.secs[0]).P, br = r.braces.slice().sort((a, b) => a - b);
+        const lo = Math.max(...br.filter(v => v <= p.x + 1e-6)), hi = Math.min(...br.filter(v => v >= p.x - 1e-6 && v > lo + 1e-6)), sfl = st3.gamma * Math.abs(p.FMpos - p.FMneg) * 12 / P.sn.Sbot;
+        near('studs, curved R = 500 ft: Ffat1 = Abot σflg ℓ / (w R), kip/in.', st3.pf.find(q => q.x === p.x).F1, P.g.bb * P.g.tb * sfl * (hi - lo) / (48 * 500), 1e-9, '6.10.10.1.2-4'); }
       is('studs: every strength region has enough studs; pitch within 6d and the maximum', st.regions.every(q => q.ok) && st.zones.every(z => z.p >= 6 * 0.875 - 1e-9 && z.p <= 24), true);
       is('studs: zones cover the girder end to end', Math.abs(st.zones[0].x0) < 1e-9 && Math.abs(st.zones[st.zones.length - 1].x1 - 180) < 1e-6 && st.zones.every((z, i) => !i || Math.abs(z.x0 - st.zones[i - 1].x1) < 1e-9), true);
       is('studs: the elevation draws plates and stud zones', /PL 14×3\/4/.test(SC.LGElev.svg(m, r, { width: 800, studs: st })) && /3 @/.test(SC.LGElev.svg(m, r, { width: 800, studs: st })), true); }
@@ -387,6 +394,7 @@ guard('Steel 2D Grillage cross-frames', () => {
       near('deck strain on a pier-line top chord, DC2: R E A e cos²(30°), chord 41 in. above the bottom, kip', r0.deckStrain.dc2, G.memRf(cf.top, true, cf) * 29000 * G.memArea(cf.top) * e * 0.75, 1e-6); }
     // calculation book: the context the page hands it (analysis, live load, girder checks, cross-frame design)
     { const C = load('steel-2d-grillage'), RX = C.G2D.analyze(F, A1), LLx = C.G2D.liveLoad(RX, { ds: 2 }), CKx = C.G2D.runChecks(RX, LLx, C.LGCheck, {}), XDx = C.G2D.xfDesign(RX, LLx);
+      { const rad = C.G2D.studRadial(F, XDx, 'G1'); is('stud radial inputs from the grid: cross-frame force range near each point', typeof rad.Frc === 'function' && rad.Frc(10) > 0 && rad.skew > 20, true); }
       globalThis.__book = { G: C.G2D, ctx: { F, R: RX, LL: LLx, CK: CKx, XD: XDx, doc: { analysis: A1 }, meta: { structure: 'TEST' }, notes: C.G2D.CALC_NOTES, root: C } }; }
   }
   near('consistency: member forces reproduce the frame end forces (relative)', c.res / c.ref, 0, 1e-9, 'truss forces back onto the girders');
@@ -503,14 +511,26 @@ guard('Steel 2D Grillage flared roadway', () => {
     const dA = gS.ds * 0.1, ar = cells.length * dA, sb = cells.reduce((q, c) => q + c[0], 0) / cells.length, tb = cells.reduce((q, c) => q + c[1], 0) / cells.length;
     near('60° skew deck: loaded area, ft²', ar, 36 * 120, 0.01 * 36 * 120, '36 ft x 120 ft');
     near('60° skew deck: product of inertia, ft⁴', Math.abs(cells.reduce((q, c) => q + (c[0] - sb) * (c[1] - tb) * dA, 0)), 120 * Math.tan(Math.PI / 3) * 36 ** 3 / 12, 0.03 * 808106, 'L tan60° W³/12'); }
-  // pedestrian load (3.6.1.6): the sidewalk area times q comes back as reactions; PL adds to LL+I but not to fatigue
-  { const inf = G.llInfluence(R), gP = G.llDeckGrid(R, 2, { L: 8, R: 1 }), ped = { L: 6, R: 0, q: 0.075 };
-    let tot = 0; inf.resps.forEach((r, i) => { if (r.kind === 'R') { const q = G.llPedestrian(inf.IF[i], gP, ped); tot += q.pos - q.neg; } }); // adverse parts both ways: their difference is the whole
-    near('pedestrian load: reactions add up to q × sidewalk area, kip', tot, 0.075 * 6 * 100, 0.02 * 45, '0.075 ksf × 6 ft × 100 ft');
-    is('pedestrian load: 2 ft or narrower carries none', G.llPedestrian(inf.IF[0], gP, { L: 2, R: 0, q: 0.075 }).pos, 0);
-    const Lp = G.liveLoad(R, { ds: 2, curbs: { L: 8, R: 1 }, ped }), m1 = r => r.kind === 'M' && r.g === 'G1' && r.pt === 5;
-    is('pedestrian load: G1 midspan LL+I rises, fatigue unchanged', Lp.out.find(m1).max > Lc.out.find(m1).max && Math.abs(Lp.out.find(m1).fatMax - Lc.out.find(m1).fatMax) < 1e-9, true);
-    is('pedestrian load: no envelope drops', Lc.out.every((r, k) => Lp.out[k].max >= r.max - 1e-9 && Lp.out[k].min <= r.min + 1e-9), true); }
+  // pedestrian bridge (Guide Spec): 90 psf over the deck, patterned; the reactions' adverse parts net to q × area; no fatigue;
+  // the maintenance vehicle by the clear width (the roadway here is over 10 ft: H10)
+  { const Lp = G.liveLoad(R, { ds: 2, design: 'ped', ped: { q: 0.09, W: -1, mpf: 1.2 } }), rs = Lp.out.filter(r => r.kind === 'R');
+    const area = G.llDeckGrid(R, 2).st.reduce((a, row, k, all) => a + (k === 0 || k === all.length - 1 ? 0.5 : 1) * 2 * Math.max(0, Math.min(row.cL, row.hi) - Math.max(row.cR, row.lo)), 0);
+    near('pedestrian bridge: reactions net to 90 psf × deck area, kip', rs.reduce((a, r) => a + r.plMax + r.plMin, 0), 0.09 * area, 0.03 * 0.09 * area, 'q × area between the railings');
+    is('pedestrian bridge: H10 picked for a clear width over 10 ft; no fatigue', Lp.ped.W === 20 && Lp.out.every(r => r.fatMax === 0 && r.fatMin === 0), true);
+    const m1 = r => r.kind === 'M' && r.g === 'G2' && r.pt === 5, q = Lp.out.find(m1);
+    near('pedestrian bridge: the envelope is the larger of 90 psf and the vehicle', q.max, Math.max(q.plMax, q.hMax), 1e-9); }
+  // permit trucks (MBE 6A.4.5): linear in the axle weights; a routine permit (every lane, with multiple presence) is at least
+  // a special permit crossing alone
+  { const veh = [{ name: 'P1', w: [12, 24, 24, 24, 24], s: [14, 4, 20, 4] }], m1 = r => r.kind === 'M' && r.g === 'G2' && r.pt === 5;
+    const Lr = G.liveLoad(R, { ds: 2, permit: { vehicles: veh, single: false, lane: false } }), Ls = G.liveLoad(R, { ds: 2, permit: { vehicles: veh, single: true, lane: false } });
+    const L2 = G.liveLoad(R, { ds: 2, permit: { vehicles: [{ name: 'P2', w: veh[0].w.map(v => 2 * v), s: veh[0].s }], single: true, lane: false } });
+    near('permit: twice the axle weights, twice the effect', L2.out.find(m1).pMax / Ls.out.find(m1).pMax, 2, 1e-9);
+    is('permit: routine (with traffic) at least the special permit alone', Lr.out.every((r, k) => r.pMax >= Ls.out[k].pMax - 1e-9), true);
+    is('permit: the design envelope is unchanged by adding a permit', Lr.out.every((r, k) => Math.abs(r.max - L.out[k].max) < 1e-9), true);
+    const C = load('steel-2d-grillage'), Rc = C.G2D.analyze(F, A), Lc2 = C.G2D.liveLoad(Rc, { ds: 2, permit: { vehicles: veh, single: true, lane: true, gDesign: 1.35, type: 'single' } }), CK = C.G2D.runChecks(Rc, Lc2, C.LGCheck, {});
+    is('permit: the girder checks carry Strength II for the permit', CK.girders.every(g => g.r && g.r.checks.some(c => c.lim === 'Strength II')), true);
+    const Lpd = C.G2D.liveLoad(Rc, { ds: 2, design: 'ped', ped: { q: 0.09, W: -1, mpf: 1.2 } }), CKp = C.G2D.runChecks(Rc, Lpd, C.LGCheck, {});
+    is('pedestrian bridge: the girder checks run without fatigue, deflection at span / 360', CKp.girders.every(g => g.r && !g.r.checks.some(c => c.cat === 'fatigue')) && CKp.deflection.every(d => Math.abs(d.lim - d.L * 12 / 360) < 1e-9), true); }
   // Illinois Tollway IL-120 truck: on a 100 ft span it raises the midspan moments; fatigue stays the HL-93 fatigue truck
   const Li = G.liveLoad(R, { ds: 2, il120: true }), m2 = r => r.kind === 'M' && r.g === 'G2' && r.pt === 5;
   const a0 = L.out.find(m2), a1 = Li.out.find(m2);
