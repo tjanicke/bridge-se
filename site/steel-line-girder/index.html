@@ -119,6 +119,7 @@ textarea.braces{min-height:64px;font:12px var(--f-mono)}
 .rf .val{font-family:var(--f-display);font-size:1.9rem;font-weight:700;line-height:1;font-variant-numeric:tabular-nums}
 .rf .sub{font-size:12px;color:var(--muted)}
 .chart{width:100%;overflow-x:auto;position:relative}
+.studbar{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin-top:10px;font-size:12.5px}.studbar label{display:flex;gap:6px;align-items:center;color:var(--muted)}.studbar input{width:64px}
 .chart svg{display:block;width:100%;min-width:560px;height:auto}
 .tip{position:absolute;pointer-events:none;background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:6px 9px;font:12px var(--f-body);box-shadow:0 4px 14px rgb(0 0 0 / .12);white-space:nowrap;z-index:2}
 .tip b{font-family:var(--f-mono);font-weight:500}
@@ -268,6 +269,11 @@ textarea{width:100%;min-height:160px;font:12px var(--f-mono);background:var(--bg
     <section class="card" data-res>
       <div class="card-h"><h2>Girder elevation</h2><div class="legend" id="secLegend"></div></div>
       <div class="chart" id="elev"></div>
+      <div class="studbar"><span class="status">Shear studs (6.10.10)</span>
+        <label>Diameter <select id="studD"><option value="0.75">3/4 in.</option><option value="0.875">7/8 in.</option><option value="1">1 in.</option></select></label>
+        <label>Per row <input id="studN" type="number" min="1" max="6" step="1" inputmode="numeric"></label>
+        <label>Max pitch, in. <input id="studP" type="number" min="6" max="48" step="1" inputmode="numeric"></label></div>
+      <div id="studOut"></div>
     </section>
 
     <section class="card" id="detailCard" data-res>
@@ -3460,6 +3466,157 @@ textarea{width:100%;min-height:160px;font:12px var(--f-mono);background:var(--bg
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 </script>
+<script id="lg-elev">
+/* Girder elevation and shear connector layout, shared by Steel Line Girder and Steel 2D Grillage (LGElev).
+   studs(model, res, opt): shear stud pitch along the girder, AASHTO LRFD 10th edition 6.10.10. Fatigue (6.10.10.1.2):
+   p <= n Zr I / (Vsr Q), Vsr from the fatigue-truck shear range on the short-term composite section, Zr by 6.10.10.2 (Fatigue I
+   at a 75-year single-lane ADTT of 960 or more, else Fatigue II); strength (6.10.10.4): between the point of largest
+   positive LL+IM moment in each span and each adjacent support, n = P / Qr with P = Pp at an end support and Pp + Pn at an
+   interior one (and the radial component P L / R on a curve); 6d <= p <= the maximum pitch. Radial fatigue shear on curved
+   or skewed girders (6.10.10.1.2-4, -5) is not included.
+   svg(model, res, opt): the elevation, drawn to the given width (or to a host's x scale), with plates labeled, section
+   changes, bearings, cross-frames and the stud zones. Colors are the host page's CSS tokens, so it follows the theme. */
+(function (root) {
+  'use strict';
+  const frac = v => { const w = Math.floor(v + 1e-9), r = Math.round((v - w) * 16); if (!r) return String(w); let n = r, d = 16; while (n % 2 === 0) { n /= 2; d /= 2; } return (w ? w + ' ' : '') + n + '/' + d; };
+  const ftIn = ft => { const t = Math.round(Math.abs(ft) * 12 * 8) / 8, f = Math.floor(t / 12 + 1e-9), i = t - 12 * f; return f + '′-' + frac(i) + '″'; };
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+  function secAt(model, res, x) {
+    const r = model.ranges.find(q => x >= q.from - 1e-9 && x <= q.to + 1e-9) || model.ranges[model.ranges.length - 1];
+    return res.secTable.find(t => t.id === r.sec);
+  }
+  // the deck's transformed area and its first moment about the short-term composite neutral axis, from the section's own
+  // properties (so the haunch and any rebar are as the check engine took them)
+  function qOf(P) {
+    const s = P.P.s, c = P.P.sn, Ad = c.A - s.A; if (!(Ad > 0)) return null;
+    const yd = (c.yb * c.A - s.yb * s.A) / Ad;
+    return { I: c.I, Q: Ad * (yd - c.yb) };
+  }
+
+  function studs(model, res, opt) {
+    opt = Object.assign({ d: 0.875, n: 3, pmax: 24, Fu: 60, R: null, inc: 3, minZone: 10 }, opt || {});
+    const d = +opt.d > 0 ? +opt.d : 0.875, n = Math.max(1, Math.round(+opt.n || 3)), pmax = Math.min(48, +opt.pmax > 0 ? +opt.pmax : 24), pmin = 6 * d;
+    const notes = [], out = { d, n, pmax, pmin, zones: [], regions: [], notes };
+    if (!res || !res.pois || !res.pois.length || !model.deck || !(model.deck.ts > 0)) { notes.push('No composite deck: no shear connectors.'); return out; }
+    const fat = model.fatigue || {}, life = +fat.life || 75, adtt = res.adttSL || 0, Asc = Math.PI * d * d / 4;
+    // Zr (6.10.10.2): Fatigue I, 5.5 d², where the 75-year single-lane ADTT is 960 or more (here: N at least
+    // 365 × 75 × 960 cycles, so the cycles per truck and the design life count); otherwise Fatigue II, (34.5 − 4.28 log N) d²
+    const nc = Math.max(1, ...res.pois.map(p => p.nCyc || 1)), N = 365 * life * nc * adtt, inf = N >= 365 * 75 * 960 - 1e-6;
+    const Zr = inf ? 5.5 * d * d : Math.max(0.01, (34.5 - 4.28 * Math.log10(Math.max(1, N))) * d * d), gam = inf ? 1.75 : 0.8;
+    Object.assign(out, { Zr, combo: inf ? 'Fatigue I' : 'Fatigue II', gamma: gam, N: inf ? null : N });
+    // fatigue pitch at each point (both sides of a support)
+    const pf = res.pois.map(p => {
+      const dV = Math.max(...(p.FV || [[0, 0]]).map(v => (v[0] || 0) - (v[1] || 0)));
+      let best = Infinity; (p.secs || []).forEach(id => { const P = res.secTable.find(t => t.id === id), q = P && qOf(P); if (!q || !(dV > 0)) return; const Vsr = gam * dV * q.Q / q.I; best = Math.min(best, n * Zr / Vsr); });
+      return { x: p.x, p: best, dV };
+    });
+    // strength regions (6.10.10.4): per span, from each support to the point of largest positive LL+IM moment
+    const fc = +model.deck.fc || 4, nMod = +model.deck.n || 8, Ec = 29000 / nMod, Qn = Math.min(0.5 * Asc * Math.sqrt(fc * Ec), Asc * opt.Fu), Qr = 0.85 * Qn;
+    const beff = +model.deck.beff || 0, ts = +model.deck.ts || 0, sup = res.supX, L = sup[sup.length - 1], last = sup.length - 1;
+    const steelP = P => { const g = P.P.g, F = P.P.F; return F.w * g.D * g.tw + F.t * g.bt * g.tt + F.b * g.bb * g.tb; };
+    Object.assign(out, { Qn, Qr, Ec });
+    for (let i = 0; i < sup.length - 1; i++) {
+      const inSpan = res.pois.filter(p => p.x >= sup[i] - 1e-6 && p.x <= sup[i + 1] + 1e-6);
+      const pm = inSpan.reduce((a, p) => ((p.LLpos || 0) > (a.LLpos || 0) ? p : a), inSpan[Math.floor(inSpan.length / 2)] || { x: (sup[i] + sup[i + 1]) / 2 });
+      const Pp = Math.min(0.85 * fc * beff * ts, steelP(secAt(model, res, pm.x)));
+      const Rsp = opt.R && isFinite(opt.R[i]) && opt.R[i] ? Math.abs(opt.R[i]) : null;
+      [[i === 0 ? 0 : sup[i], pm.x, i], [pm.x, i + 1 === last ? L : sup[i + 1], i + 1]].forEach(([a, b, k]) => {
+        const interior = k > 0 && k < last, Pn = interior ? Math.min(steelP(secAt(model, res, sup[k])), 0.45 * fc * beff * ts) : 0;
+        const PT = Pp + Pn, Lr = Math.abs(b - a), Fr = Rsp ? PT * Lr / Rsp : 0, P = Math.hypot(PT, Fr), nReq = P / Qr;
+        out.regions.push({ x0: Math.min(a, b), x1: Math.max(a, b), span: i + 1, Pp, Pn, F: Fr, P, nReq, pStr: Lr > 0 ? Lr * 12 * n / nReq : Infinity, interior });
+      });
+    }
+    // zones: at the points of interest, the smaller of the fatigue and strength pitch, rounded down to the increment
+    // (3 in.; to the quarter inch below that near 6d), merged when equal; then short zones are folded into the neighbor
+    // with the closer pitch, so the layout stays buildable
+    const inc = +opt.inc > 0 ? +opt.inc : 3, minZ = +opt.minZone > 0 ? +opt.minZone : 10;
+    const xs = [0].concat(res.pois.map(p => p.x)).concat([L]).filter((v, k, a) => k === 0 || v > a[k - 1] + 1e-6);
+    const req = x => { const r = out.regions.find(q => x >= q.x0 - 1e-6 && x <= q.x1 + 1e-6); const f = pf.filter(q => Math.abs(q.x - x) < 1e-6).reduce((a, q) => Math.min(a, q.p), Infinity); return Math.min(pmax, r ? r.pStr : Infinity, f); };
+    const quant = pr => { const q = Math.floor(pr / inc + 1e-9) * inc; return q >= pmin - 1e-9 ? q : Math.max(0.25, Math.floor(pr * 4 + 1e-9) / 4); };
+    for (let k = 0; k < xs.length - 1; k++) {
+      const a = xs[k], b = xs[k + 1], pr = Math.min(req(a), req(b)), p = quant(pr);
+      const z = out.zones[out.zones.length - 1];
+      if (z && z.p === p && Math.abs(z.x1 - a) < 1e-6) z.x1 = b; else out.zones.push({ x0: a, x1: b, p, ng: pr < pmin - 1e-9 });
+    }
+    for (let guard = 0; guard < 200 && out.zones.length > 1; guard++) {
+      // the shortest zone under the limit: minZone ft, or a fifth of the span it sits in if that is longer
+      const spanL = x => { for (let i = 0; i < sup.length - 1; i++) if (x <= sup[i + 1] + 1e-6) return sup[i + 1] - sup[i]; return sup[last] - sup[last - 1]; };
+      let k = -1, m = Infinity; out.zones.forEach((z, j) => { const w = z.x1 - z.x0, lim = Math.max(minZ, 0.2 * spanL((z.x0 + z.x1) / 2)); if (w < lim - 1e-9 && w / lim < m) { m = w / lim; k = j; } });
+      if (k < 0) break;
+      const z = out.zones[k], a = out.zones[k - 1], b = out.zones[k + 1], nb = !a ? b : !b ? a : (a.p <= b.p ? a : b), lo = nb === a ? k - 1 : k;
+      out.zones.splice(lo, 2, { x0: Math.min(z.x0, nb.x0), x1: Math.max(z.x1, nb.x1), p: Math.min(z.p, nb.p), ng: z.ng || nb.ng });
+      for (let j = out.zones.length - 1; j > 0; j--) if (out.zones[j].p === out.zones[j - 1].p) { out.zones[j - 1].x1 = out.zones[j].x1; out.zones[j - 1].ng = out.zones[j - 1].ng || out.zones[j].ng; out.zones.splice(j, 1); }
+    }
+    out.zones.forEach(z => { z.rows = Math.ceil((z.x1 - z.x0) * 12 / z.p - 1e-9); z.count = z.rows * n; });
+    out.regions.forEach(r => { r.nProv = out.zones.reduce((s, z) => s + Math.max(0, Math.min(z.x1, r.x1) - Math.max(z.x0, r.x0)) * 12 / z.p * n, 0); r.ok = r.nProv >= r.nReq - 1e-6; });
+    if (out.zones.some(z => z.ng)) notes.push(`Required pitch is under 6d (${frac(pmin)} in.) somewhere: use more studs per row or a larger diameter.`);
+    const bt = Math.min(...res.secTable.map(t => t.P.g.bt)), need = (n - 1) * 4 * d + d + 2;
+    if (bt < need) notes.push(`${n} studs across a ${frac(bt)} in. top flange: 4d apart and 1 in. from the edges needs ${frac(need)} in.`);
+    notes.push(`${out.combo}: Zr = ${(Zr).toFixed(2)} kip per stud${inf ? '' : ', N = ' + N.toExponential(2)}; Qr = ${Qr.toFixed(1)} kip.`);
+    return out;
+  }
+
+  // ---------- elevation ----------
+  // opt: { width (px), X (x scale ft -> px, optional, with x0/x1 the drawn span), studs, braces: [x], sel (x), stiff: true }
+  function svg(model, res, opt) {
+    opt = opt || {};
+    const sup = res.supX, L = sup[sup.length - 1], W = opt.width || 860, padL = opt.padL != null ? opt.padL : 40, padR = opt.padR != null ? opt.padR : 20;
+    const X = opt.X || (v => padL + (W - padL - padR) * v / L);
+    const secs = model.ranges.map(r => ({ r, P: res.secTable.find(t => t.id === r.sec) })).filter(q => q.P);
+    const dMax = Math.max(...secs.map(q => q.P.P.g.d)), webH = 64, k = webH / dMax, ft = t => Math.max(2.5, Math.min(12, t * 4)); // flange thickness drawn x4 (min 2.5 px)
+    const studs = opt.studs, Hs = studs && studs.zones.length ? 24 : 0, yTop = 36 + Hs, H = yTop + webH + 62;
+    const C = { ink: 'var(--ink, #1f2a2e)', mute: 'var(--muted, #5b6770)', line: 'var(--line, #c9d0d4)', web: 'var(--sunk, #e8ecee)', fl: 'var(--girder, var(--accent, #2f6f8f))', deck: 'var(--line, #c9d0d4)', stud: 'var(--accent, #2f6f8f)', sup: 'var(--surface, #fff)' };
+    let s = `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Girder elevation: plates, bearings, cross-frames and shear studs" style="font-family:var(--f-mono, ui-monospace, monospace);font-size:10.5px;display:block">`;
+    const T = (x, y, t, a, c, w) => `<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" text-anchor="${a || 'middle'}" fill="${c || C.mute}"${w ? ' font-weight="600"' : ''}>${esc(t)}</text>`;
+    // spans and bearings
+    model.spans.forEach((sp, i) => { const a = sup[i], b = sup[i + 1]; s += T((X(a) + X(b)) / 2, 12, (model.spans.length <= 6 ? 'Span ' + (i + 1) + ' · ' : (i + 1) + ' · ') + ftIn(sp), 'middle', C.ink, true); });
+    // plates: web, then flanges (thickness exaggerated), top-of-steel level
+    const yB = q => yTop + q.P.P.g.d * k; // bottom of this section's bottom flange
+    secs.forEach(q => { const g = q.P.P.g, x0 = X(Math.max(0, q.r.from)), x1 = X(Math.min(L, q.r.to)), w = Math.max(1, x1 - x0), tt = ft(g.tt), tb = ft(g.tb), yb = yB(q);
+      s += `<rect x="${x0.toFixed(1)}" y="${(yTop + tt).toFixed(1)}" width="${w.toFixed(1)}" height="${Math.max(1, yb - tb - yTop - tt).toFixed(1)}" fill="${C.web}" stroke="${C.line}" stroke-width=".6"/>`;
+      s += `<rect x="${x0.toFixed(1)}" y="${yTop}" width="${w.toFixed(1)}" height="${tt.toFixed(1)}" fill="${C.fl}"/>`;
+      s += `<rect x="${x0.toFixed(1)}" y="${(yb - tb).toFixed(1)}" width="${w.toFixed(1)}" height="${tb.toFixed(1)}" fill="${C.fl}"/>`;
+      const lab = (t, y) => (w > t.length * 6.3 + 6 ? T((x0 + x1) / 2, y, t) : '');
+      s += lab(`PL ${frac(g.bt)}×${frac(g.tt)}`, 28);
+      s += lab(`PL ${frac(g.bb)}×${frac(g.tb)}`, yb + 12);
+      if (w > 90) s += T((x0 + x1) / 2, (yTop + tt + yb - tb) / 2 + 4, `Web ${frac(g.D)}×${frac(g.tw)}`);
+    });
+    // section changes: dashed line and distance from the girder start
+    // labels on up to two rows, left out where they would still collide
+    const rowEnd = [-1e9, -1e9];
+    model.ranges.slice(0, -1).forEach(r => { if (r.to <= 0 || r.to >= L) return; const x = X(r.to), t = ftIn(r.to), w = t.length * 6.3;
+      s += `<line x1="${x.toFixed(1)}" y1="${yTop - 2}" x2="${x.toFixed(1)}" y2="${yTop + webH + 18}" stroke="${C.mute}" stroke-width=".7" stroke-dasharray="3 2"/>`;
+      const row = x - w / 2 > rowEnd[0] + 4 ? 0 : x - w / 2 > rowEnd[1] + 4 ? 1 : -1; if (row >= 0) { rowEnd[row] = x + w / 2; s += T(x, yTop + webH + 30 + 12 * row, t); } });
+    // cross-frames / bracing
+    (opt.braces || res.braces || []).forEach(b => { if (sup.some(x => Math.abs(x - b) < 0.01) || b <= 0 || b >= L) return; const x = X(b);
+      s += `<line x1="${x.toFixed(1)}" y1="${(yTop + 6).toFixed(1)}" x2="${x.toFixed(1)}" y2="${(yTop + webH - 4).toFixed(1)}" stroke="${C.ink}" stroke-width="1" opacity=".45"/>`; });
+    // bearings
+    sup.forEach((x, i) => { const y = yTop + webH + 4, end = i === 0 || i === sup.length - 1;
+      s += `<path d="M${X(x).toFixed(1)} ${y}l-6 10h12z" fill="${end ? C.sup : C.ink}" stroke="${C.ink}" stroke-width="1.1"/>`; });
+    // shear stud zones over the top flange: tick marks at a drawn pitch, the zone's spacing above
+    if (Hs) {
+      const yS = yTop - 1;
+      studs.zones.forEach((z, j) => { const x0 = X(z.x0), x1 = X(z.x1), w = x1 - x0;
+        s += `<line x1="${(x0 + 1).toFixed(1)}" y1="${yS - Hs + 6}" x2="${(x1 - 1).toFixed(1)}" y2="${yS - Hs + 6}" stroke="${z.ng ? 'var(--bad, #b3261e)' : C.stud}" stroke-width="1"/>`;
+        s += `<line x1="${x0.toFixed(1)}" y1="${yS - Hs + 2}" x2="${x0.toFixed(1)}" y2="${yS}" stroke="${C.stud}" stroke-width=".7"/>` + (j === studs.zones.length - 1 ? `<line x1="${x1.toFixed(1)}" y1="${yS - Hs + 2}" x2="${x1.toFixed(1)}" y2="${yS}" stroke="${C.stud}" stroke-width=".7"/>` : '');
+        const step = Math.max(3, z.p / 12 * (X(1) - X(0))); for (let x = x0 + step / 2; x < x1 - 1; x += step) s += `<line x1="${x.toFixed(1)}" y1="${yS - 6}" x2="${x.toFixed(1)}" y2="${yS}" stroke="${C.stud}" stroke-width=".8"/>`;
+        const t = `${studs.n} @ ${frac(z.p)}″`; if (w > t.length * 6 + 4) s += T((x0 + x1) / 2, yS - Hs + 2, t, 'middle', z.ng ? 'var(--bad, #b3261e)' : C.stud);
+      });
+    }
+    if (opt.sel != null) s += `<line x1="${X(opt.sel).toFixed(1)}" x2="${X(opt.sel).toFixed(1)}" y1="20" y2="${H - 4}" stroke="var(--accent, #2f6f8f)" stroke-width="1.5"/>`;
+    return s + '</svg>';
+  }
+  // a small table of the stud zones (HTML)
+  function zoneTable(st) {
+    if (!st || !st.zones.length) return '';
+    const fx = (v, d) => (+v).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+    return `<table class="res"><thead><tr><th class="l">Zone</th><th>From, ft</th><th>To, ft</th><th>Pitch</th><th>Rows</th><th>Studs</th></tr></thead><tbody>${st.zones.map((z, i) => `<tr><td class="l">${i + 1}</td><td>${fx(z.x0, 2)}</td><td>${fx(z.x1, 2)}</td><td${z.ng ? ' class="neg"' : ''}>${st.n} @ ${frac(z.p)}″</td><td>${z.rows}</td><td>${z.count}</td></tr>`).join('')}</tbody></table>`;
+  }
+  const api = { studs, svg, zoneTable, frac, ftIn };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.LGElev = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+</script>
 <script>
 /* Standard 14 font metrics (Adobe AFM via ReportLab): widths per 1000 em, WinAnsi codes; Symbol map unicode -> [code, width] */
 var PDF_METRICS = {"w":{"Helvetica":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584,350,556,350,222,556,333,1000,556,556,333,1000,667,333,1000,350,611,350,350,222,222,333,333,350,556,1000,333,1000,500,333,944,350,500,667,278,333,556,556,556,556,260,556,333,737,370,556,584,333,737,333,400,584,333,333,333,556,537,278,333,333,365,556,834,834,834,611,667,667,667,667,667,667,1000,722,667,667,667,667,278,278,278,278,722,722,778,778,778,778,778,584,778,722,722,722,722,667,667,611,556,556,556,556,556,556,889,500,556,556,556,556,278,278,278,278,556,556,556,556,556,556,556,584,611,556,556,556,556,500,556,500],"Helvetica-Bold":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,278,333,474,556,556,889,722,238,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,333,333,584,584,584,611,975,722,722,722,722,667,611,778,722,278,556,722,611,833,722,778,667,778,722,667,611,722,667,944,667,667,611,333,278,333,584,556,333,556,611,556,611,556,333,611,611,278,278,556,278,889,611,611,611,611,389,556,333,611,556,778,556,556,500,389,280,389,584,350,556,350,278,556,500,1000,556,556,333,1000,667,333,1000,350,611,350,350,278,278,500,500,350,556,1000,333,1000,556,333,944,350,500,667,278,333,556,556,556,556,280,556,333,737,370,556,584,333,737,333,400,584,333,333,333,611,556,278,333,333,365,556,834,834,834,611,722,722,722,722,722,722,1000,722,667,667,667,667,278,278,278,278,722,722,778,778,778,778,778,584,778,722,722,722,722,667,667,611,556,556,556,556,556,556,889,556,556,556,556,556,278,278,278,278,611,611,611,611,611,611,611,584,611,611,611,611,611,556,611,556],"Helvetica-Oblique":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584,350,556,350,222,556,333,1000,556,556,333,1000,667,333,1000,350,611,350,350,222,222,333,333,350,556,1000,333,1000,500,333,944,350,500,667,278,333,556,556,556,556,260,556,333,737,370,556,584,333,737,333,400,584,333,333,333,556,537,278,333,333,365,556,834,834,834,611,667,667,667,667,667,667,1000,722,667,667,667,667,278,278,278,278,722,722,778,778,778,778,778,584,778,722,722,722,722,667,667,611,556,556,556,556,556,556,889,500,556,556,556,556,278,278,278,278,556,556,556,556,556,556,556,584,611,556,556,556,556,500,556,500],"Courier":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600]},"win":{"32":32,"33":33,"34":34,"35":35,"36":36,"37":37,"38":38,"39":39,"40":40,"41":41,"42":42,"43":43,"44":44,"45":45,"46":46,"47":47,"48":48,"49":49,"50":50,"51":51,"52":52,"53":53,"54":54,"55":55,"56":56,"57":57,"58":58,"59":59,"60":60,"61":61,"62":62,"63":63,"64":64,"65":65,"66":66,"67":67,"68":68,"69":69,"70":70,"71":71,"72":72,"73":73,"74":74,"75":75,"76":76,"77":77,"78":78,"79":79,"80":80,"81":81,"82":82,"83":83,"84":84,"85":85,"86":86,"87":87,"88":88,"89":89,"90":90,"91":91,"92":92,"93":93,"94":94,"95":95,"96":96,"97":97,"98":98,"99":99,"100":100,"101":101,"102":102,"103":103,"104":104,"105":105,"106":106,"107":107,"108":108,"109":109,"110":110,"111":111,"112":112,"113":113,"114":114,"115":115,"116":116,"117":117,"118":118,"119":119,"120":120,"121":121,"122":122,"123":123,"124":124,"125":125,"126":126,"127":127,"8364":128,"8218":130,"402":131,"8222":132,"8230":133,"8224":134,"8225":135,"710":136,"8240":137,"352":138,"8249":139,"338":140,"381":142,"8216":145,"8217":146,"8220":147,"8221":148,"8226":149,"8211":150,"8212":151,"732":152,"8482":153,"353":154,"8250":155,"339":156,"382":158,"376":159,"160":160,"161":161,"162":162,"163":163,"164":164,"165":165,"166":166,"167":167,"168":168,"169":169,"170":170,"171":171,"172":172,"173":173,"174":174,"175":175,"176":176,"177":177,"178":178,"179":179,"180":180,"181":181,"182":182,"183":183,"184":184,"185":185,"186":186,"187":187,"188":188,"189":189,"190":190,"191":191,"192":192,"193":193,"194":194,"195":195,"196":196,"197":197,"198":198,"199":199,"200":200,"201":201,"202":202,"203":203,"204":204,"205":205,"206":206,"207":207,"208":208,"209":209,"210":210,"211":211,"212":212,"213":213,"214":214,"215":215,"216":216,"217":217,"218":218,"219":219,"220":220,"221":221,"222":222,"223":223,"224":224,"225":225,"226":226,"227":227,"228":228,"229":229,"230":230,"231":231,"232":232,"233":233,"234":234,"235":235,"236":236,"237":237,"238":238,"239":239,"240":240,"241":241,"242":242,"243":243,"244":244,"245":245,"246":246,"247":247,"248":248,"249":249,"250":250,"251":251,"252":252,"253":253,"254":254,"255":255},"sym":{"8704":[34,713],"8707":[36,549],"8715":[39,439],"8727":[42,500],"8722":[45,549],"8773":[64,549],"913":[65,722],"914":[66,667],"935":[67,722],"8710":[68,612],"917":[69,611],"934":[70,763],"915":[71,603],"919":[72,722],"921":[73,333],"977":[74,631],"922":[75,722],"923":[76,686],"924":[77,889],"925":[78,722],"927":[79,722],"928":[80,768],"920":[81,741],"929":[82,556],"931":[83,592],"932":[84,611],"933":[85,690],"962":[86,439],"8486":[87,768],"926":[88,645],"936":[89,795],"918":[90,611],"8756":[92,863],"8869":[94,658],"63717":[96,500],"945":[97,631],"946":[98,549],"967":[99,549],"948":[100,494],"949":[101,439],"966":[102,521],"947":[103,411],"951":[104,603],"953":[105,329],"981":[106,603],"954":[107,549],"955":[108,549],"957":[110,521],"959":[111,549],"960":[112,549],"952":[113,521],"961":[114,549],"963":[115,603],"964":[116,439],"965":[117,576],"982":[118,713],"969":[119,686],"958":[120,493],"968":[121,686],"950":[122,494],"8764":[126,549],"8364":[160,750],"978":[161,620],"8242":[162,247],"8804":[163,549],"8260":[164,167],"8734":[165,713],"9827":[167,753],"9830":[168,753],"9829":[169,753],"9824":[170,753],"8596":[171,1042],"8592":[172,987],"8593":[173,603],"8594":[174,987],"8595":[175,603],"8243":[178,411],"8805":[179,549],"8733":[181,713],"8706":[182,494],"8226":[183,460],"8800":[185,549],"8801":[186,549],"8776":[187,549],"8230":[188,1000],"63718":[189,603],"63719":[190,1000],"8629":[191,658],"8501":[192,823],"8465":[193,686],"8476":[194,795],"8472":[195,987],"8855":[196,768],"8853":[197,768],"8709":[198,823],"8745":[199,768],"8746":[200,768],"8835":[201,713],"8839":[202,713],"8836":[203,713],"8834":[204,713],"8838":[205,713],"8712":[206,713],"8713":[207,713],"8736":[208,768],"8711":[209,713],"63194":[210,790],"63193":[211,790],"63195":[212,890],"8719":[213,823],"8730":[214,549],"8901":[215,250],"8743":[217,603],"8744":[218,603],"8660":[219,1042],"8656":[220,987],"8657":[221,603],"8658":[222,987],"8659":[223,603],"9674":[224,494],"9001":[225,329],"63720":[226,790],"63721":[227,790],"63722":[228,786],"8721":[229,713],"63723":[230,384],"63724":[231,384],"63725":[232,384],"63726":[233,384],"63727":[234,384],"63728":[235,384],"63729":[236,494],"63730":[237,494],"63731":[238,494],"63732":[239,494],"9002":[241,329],"8747":[242,274],"8992":[243,686],"63733":[244,686],"8993":[245,686],"63734":[246,384],"63735":[247,384],"63736":[248,384],"63737":[249,384],"63738":[250,384],"63739":[251,384],"63740":[252,494],"63741":[253,494],"63742":[254,494]}};
@@ -5623,24 +5780,21 @@ function renderCharts(){
   chart($('chRF'),[{y:rfS,color:'var(--c-svc)',dash:'4 3',w:1.6},{y:rfV,color:'var(--c-shear)'},{y:rfF,color:'var(--c-flex)',w:2.2}],{yl:'RF inventory',aria:'Rating factor along girder',ymin:0,ymax:4,yfloor:4,ref:1,refLabel:'RF 1.0',nt:4,h:230,
     tip:i=>`<div class="r"><span>Flexure</span><b>${fmt(rfF[i],2)}</b></div><div class="r"><span>Shear</span><b>${fmt(rfV[i],2)}</b></div><div class="r"><span>${limSvc()}</span><b>${fmt(rfS[i],2)}</b></div>`});
 }
+function studCfg(){ const q=model.studs||{}; return { d:+q.d>0?+q.d:0.875, n:+q.n>0?Math.round(+q.n):3, pmax:+q.pmax>0?+q.pmax:24 }; }
 function renderElev(){
-  const X=xScale(), H=104, y0=34, L=res.supX[res.supX.length-1];
+  const X=xScale(), L=res.supX[res.supX.length-1];
   const ids=model.sections.map(s=>s.id), col=id=>SEC_COLORS[ids.indexOf(id)%SEC_COLORS.length];
-  let maxd=0; res.secTable.forEach(t=>{maxd=Math.max(maxd,t.P.g.d);});
-  let s=`<svg viewBox="0 0 ${VBW} ${H}" role="img" aria-label="Girder elevation with section ranges and braces" style="font-family:var(--f-mono);font-size:11px">`;
-  s+=`<rect x="${PADL}" y="${y0-8}" width="${VBW-PADL-PADR}" height="6" fill="var(--sunk)" stroke="var(--line)"/>`;
-  model.ranges.forEach(r=>{ const P=res.secTable.find(t=>t.id===r.sec); if(!P) return; const hgt=10+22*P.P.g.d/maxd;
-    s+=`<rect x="${X(Math.max(0,r.from))}" y="${y0}" width="${Math.max(1,X(Math.min(L,r.to))-X(Math.max(0,r.from)))}" height="${hgt}" fill="${col(r.sec)}" opacity=".85"/>`;
-    s+=`<text x="${(X(r.from)+X(Math.min(L,r.to)))/2}" y="${y0+hgt+13}" text-anchor="middle" fill="var(--muted)">${esc(r.sec)}</text>`; });
-  (res.braces||[]).forEach(b=>{ if(res.supX.some(x=>Math.abs(x-b)<0.01)) return; s+=`<line x1="${X(b)}" x2="${X(b)}" y1="${y0-1}" y2="${y0+10}" stroke="var(--ink)" stroke-width="1" opacity=".55"/>`; });
-  res.supX.forEach((x,i)=>{ const yy=y0+38; s+=`<path d="M${X(x)} ${yy}l-7 12h14z" fill="${i===0||i===res.supX.length-1?'var(--surface)':'var(--ink)'}" stroke="var(--ink)" stroke-width="1.2"/>`; });
-  const nsp=model.spans.length;
-  model.spans.forEach((sp,i)=>{ const a=res.supX[i],b=res.supX[i+1]; const t=nsp<=5?`Span ${i+1} · ${fmt(sp,1)} ft`:(nsp<=10?`${i+1} · ${fmt(sp,1)}'`:`${i+1}`); s+=`<text x="${(X(a)+X(b))/2}" y="14" text-anchor="middle" fill="var(--ink)">${t}</text>`; });
-  if(selI!=null){ const p=res.pois[selI]; s+=`<line x1="${X(p.x)}" x2="${X(p.x)}" y1="20" y2="${H-4}" stroke="var(--accent)" stroke-width="1.5"/>`; }
-  s+='</svg>';
-  $('elev').innerHTML=s;
+  // plates, bearings, cross-frames and shear studs (shared with the grillage: LGElev); studs only on a composite girder
+  const cfg=studCfg(), comp=model.deck&&+model.deck.ts>0&&kindOf(model)!=='tub'&&!(model.code&&model.code.edition==='LFD');
+  let st=null; try{ st=comp&&window.LGElev?LGElev.studs(model,res,cfg):null; }catch(e){ st=null; }
+  $('elev').innerHTML=window.LGElev?LGElev.svg(model,res,{width:VBW,X,studs:st,sel:selI!=null?res.pois[selI].x:null}):'';
   $('secLegend').innerHTML=model.sections.map(sc=>`<span><i style="background:${col(sc.id)};height:8px"></i>${esc(sc.id)} ${esc(sc.name||'')}</span>`).join('')+`<span><i style="background:var(--ink);opacity:.55;width:2px;height:10px"></i>Cross-frame</span>`;
+  const bar=document.querySelector('.studbar'); if(bar) bar.hidden=!comp;
+  $('studD').value=String(cfg.d); $('studN').value=cfg.n; $('studP').value=cfg.pmax;
+  $('studOut').innerHTML=st&&st.zones.length?`<p class="hint" style="margin:8px 0 4px">Pitch from fatigue (6.10.10.1.2) and strength (6.10.10.4), whichever is closer, rounded down to a 3 in. step (a quarter inch near 6d) and grouped into zones no shorter than a fifth of the span; at least 6d, at most the pitch above (AASHTO allows 48 in.). ${esc(st.notes.join(' '))} Radial fatigue shear on curved or skewed girders is not included.</p><div class="tbl-wrap">${LGElev.zoneTable(st)}</div>`
+    +`<div class="tbl-wrap"><table class="res"><thead><tr><th class="l">Strength region</th><th>From, ft</th><th>To, ft</th><th>P, kip</th><th>n required</th><th>n provided</th></tr></thead><tbody>${st.regions.map(r=>`<tr><td class="l">Span ${r.span}${r.interior?', to the pier':''}</td><td>${fmt(r.x0,2)}</td><td>${fmt(r.x1,2)}</td><td>${fmt(r.P,0)}</td><td>${fmt(r.nReq,1)}</td><td${r.ok?'':' class="neg"'}>${fmt(r.nProv,0)}</td></tr>`).join('')}</tbody></table></div>`:'';
 }
+['studD','studN','studP'].forEach(id=>{ const el=$(id); if(!el) return; el.addEventListener('change',()=>{ model.studs={ d:+$('studD').value, n:+$('studN').value, pmax:+$('studP').value }; saveModel(); if(res) renderElev(); }); });
 
 // ---------- detail, governing checks, tables ----------
 const byRatio=(a,b)=>(a.ratio===b.ratio?0:(b.ratio>a.ratio?1:-1));

@@ -71,6 +71,8 @@ details.grp[open]>summary::after{content:"–"}
 .gbody{padding:0 14px 14px;display:flex;flex-direction:column;gap:10px}
 .fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px}
 .fields.one{grid-template-columns:minmax(0,1fr)}
+.fields.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+.cfbay{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:8px 0;display:grid;gap:6px}
 label.f{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--muted);min-width:0}
 label.f .u{font-family:var(--f-mono);font-size:11px}
 label.c{display:flex;gap:8px;align-items:flex-start;font-size:13px}
@@ -113,6 +115,7 @@ table.res tr[data-x],table.res tr[data-g]{cursor:pointer}
 table.res td.note{white-space:normal;min-width:260px;color:var(--muted);font-size:11.5px}
 table.res tr:hover td{background:var(--sunk)}
 table.res tr.sel td{background:color-mix(in srgb,var(--accent) 16%,transparent)}
+.studbar{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin-top:10px;font-size:12.5px}.studbar label{display:flex;gap:6px;align-items:center;color:var(--muted)}.studbar input{width:64px}
 .repf{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px 12px;margin-bottom:12px}.repf label{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--muted)}
 .repb{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}.repb button{display:flex;flex-direction:column;align-items:flex-start;gap:3px;text-align:left;padding:10px 12px;height:auto}.repb button small{font-size:11.5px;line-height:1.35;opacity:.85;font-weight:400}.repb button[aria-busy="true"]{opacity:.6;cursor:progress}
 .xelev{display:flex;flex-wrap:wrap;gap:12px}.xe{margin:0;min-width:0;overflow-x:auto}.xe figcaption{font-size:13px;margin-bottom:4px}.xe svg{display:block;max-width:none}
@@ -194,6 +197,7 @@ h3 select{font:inherit;text-transform:none;letter-spacing:0;padding:2px 4px;widt
         <span><i style="border-color:var(--xf-off);border-top-style:dotted"></i>Removed</span>
         <label><input type="checkbox" id="showLbl" checked> Labels</label>
         <label><input type="checkbox" id="showXfId"> Cross-frame names</label>
+        <label><input type="checkbox" id="showDim" checked> Dimensions</label>
       </div>
       <p class="hint" style="margin-top:6px">Drag to pan, scroll or use + and − to zoom. Click a cross-frame to remove it or bring it back.</p>
     </section>
@@ -260,6 +264,15 @@ h3 select{font:inherit;text-transform:none;letter-spacing:0;padding:2px 4px;widt
       <div class="tbl-wrap"><table class="res" id="ckDet"></table></div>
       <h3 style="margin-top:14px">Cross-section proportions (6.10.2)</h3>
       <div class="tbl-wrap"><table class="res" id="ckProp"></table></div>
+    </section>
+    <section class="card" id="gelCard">
+      <div class="card-h"><h2>Girder elevation</h2><div class="toolbar"><label class="f" style="flex-direction:row;align-items:center;gap:6px">Girder <select id="gelG"></select></label></div></div>
+      <div id="gelSvg" style="overflow-x:auto"></div>
+      <div class="studbar"><span class="status">Shear studs (6.10.10)</span>
+        <label>Diameter <select id="studD"><option value="0.75">3/4 in.</option><option value="0.875">7/8 in.</option><option value="1">1 in.</option></select></label>
+        <label>Per row <input id="studN" class="n" type="number" min="1" max="6" step="1" inputmode="numeric"></label>
+        <label>Max pitch, in. <input id="studP" class="n" type="number" min="6" max="48" step="1" inputmode="numeric"></label></div>
+      <div id="gelOut"></div>
     </section>
     <section class="card" id="repCard">
       <div class="card-h"><h2>Calculation book</h2><span class="status" id="repStatus">PDF, letter size</span></div>
@@ -3430,6 +3443,157 @@ h3 select{font:inherit;text-transform:none;letter-spacing:0;padding:2px 4px;widt
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 </script>
+<script id="lg-elev">
+/* Girder elevation and shear connector layout, shared by Steel Line Girder and Steel 2D Grillage (LGElev).
+   studs(model, res, opt): shear stud pitch along the girder, AASHTO LRFD 10th edition 6.10.10. Fatigue (6.10.10.1.2):
+   p <= n Zr I / (Vsr Q), Vsr from the fatigue-truck shear range on the short-term composite section, Zr by 6.10.10.2 (Fatigue I
+   at a 75-year single-lane ADTT of 960 or more, else Fatigue II); strength (6.10.10.4): between the point of largest
+   positive LL+IM moment in each span and each adjacent support, n = P / Qr with P = Pp at an end support and Pp + Pn at an
+   interior one (and the radial component P L / R on a curve); 6d <= p <= the maximum pitch. Radial fatigue shear on curved
+   or skewed girders (6.10.10.1.2-4, -5) is not included.
+   svg(model, res, opt): the elevation, drawn to the given width (or to a host's x scale), with plates labeled, section
+   changes, bearings, cross-frames and the stud zones. Colors are the host page's CSS tokens, so it follows the theme. */
+(function (root) {
+  'use strict';
+  const frac = v => { const w = Math.floor(v + 1e-9), r = Math.round((v - w) * 16); if (!r) return String(w); let n = r, d = 16; while (n % 2 === 0) { n /= 2; d /= 2; } return (w ? w + ' ' : '') + n + '/' + d; };
+  const ftIn = ft => { const t = Math.round(Math.abs(ft) * 12 * 8) / 8, f = Math.floor(t / 12 + 1e-9), i = t - 12 * f; return f + '′-' + frac(i) + '″'; };
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+  function secAt(model, res, x) {
+    const r = model.ranges.find(q => x >= q.from - 1e-9 && x <= q.to + 1e-9) || model.ranges[model.ranges.length - 1];
+    return res.secTable.find(t => t.id === r.sec);
+  }
+  // the deck's transformed area and its first moment about the short-term composite neutral axis, from the section's own
+  // properties (so the haunch and any rebar are as the check engine took them)
+  function qOf(P) {
+    const s = P.P.s, c = P.P.sn, Ad = c.A - s.A; if (!(Ad > 0)) return null;
+    const yd = (c.yb * c.A - s.yb * s.A) / Ad;
+    return { I: c.I, Q: Ad * (yd - c.yb) };
+  }
+
+  function studs(model, res, opt) {
+    opt = Object.assign({ d: 0.875, n: 3, pmax: 24, Fu: 60, R: null, inc: 3, minZone: 10 }, opt || {});
+    const d = +opt.d > 0 ? +opt.d : 0.875, n = Math.max(1, Math.round(+opt.n || 3)), pmax = Math.min(48, +opt.pmax > 0 ? +opt.pmax : 24), pmin = 6 * d;
+    const notes = [], out = { d, n, pmax, pmin, zones: [], regions: [], notes };
+    if (!res || !res.pois || !res.pois.length || !model.deck || !(model.deck.ts > 0)) { notes.push('No composite deck: no shear connectors.'); return out; }
+    const fat = model.fatigue || {}, life = +fat.life || 75, adtt = res.adttSL || 0, Asc = Math.PI * d * d / 4;
+    // Zr (6.10.10.2): Fatigue I, 5.5 d², where the 75-year single-lane ADTT is 960 or more (here: N at least
+    // 365 × 75 × 960 cycles, so the cycles per truck and the design life count); otherwise Fatigue II, (34.5 − 4.28 log N) d²
+    const nc = Math.max(1, ...res.pois.map(p => p.nCyc || 1)), N = 365 * life * nc * adtt, inf = N >= 365 * 75 * 960 - 1e-6;
+    const Zr = inf ? 5.5 * d * d : Math.max(0.01, (34.5 - 4.28 * Math.log10(Math.max(1, N))) * d * d), gam = inf ? 1.75 : 0.8;
+    Object.assign(out, { Zr, combo: inf ? 'Fatigue I' : 'Fatigue II', gamma: gam, N: inf ? null : N });
+    // fatigue pitch at each point (both sides of a support)
+    const pf = res.pois.map(p => {
+      const dV = Math.max(...(p.FV || [[0, 0]]).map(v => (v[0] || 0) - (v[1] || 0)));
+      let best = Infinity; (p.secs || []).forEach(id => { const P = res.secTable.find(t => t.id === id), q = P && qOf(P); if (!q || !(dV > 0)) return; const Vsr = gam * dV * q.Q / q.I; best = Math.min(best, n * Zr / Vsr); });
+      return { x: p.x, p: best, dV };
+    });
+    // strength regions (6.10.10.4): per span, from each support to the point of largest positive LL+IM moment
+    const fc = +model.deck.fc || 4, nMod = +model.deck.n || 8, Ec = 29000 / nMod, Qn = Math.min(0.5 * Asc * Math.sqrt(fc * Ec), Asc * opt.Fu), Qr = 0.85 * Qn;
+    const beff = +model.deck.beff || 0, ts = +model.deck.ts || 0, sup = res.supX, L = sup[sup.length - 1], last = sup.length - 1;
+    const steelP = P => { const g = P.P.g, F = P.P.F; return F.w * g.D * g.tw + F.t * g.bt * g.tt + F.b * g.bb * g.tb; };
+    Object.assign(out, { Qn, Qr, Ec });
+    for (let i = 0; i < sup.length - 1; i++) {
+      const inSpan = res.pois.filter(p => p.x >= sup[i] - 1e-6 && p.x <= sup[i + 1] + 1e-6);
+      const pm = inSpan.reduce((a, p) => ((p.LLpos || 0) > (a.LLpos || 0) ? p : a), inSpan[Math.floor(inSpan.length / 2)] || { x: (sup[i] + sup[i + 1]) / 2 });
+      const Pp = Math.min(0.85 * fc * beff * ts, steelP(secAt(model, res, pm.x)));
+      const Rsp = opt.R && isFinite(opt.R[i]) && opt.R[i] ? Math.abs(opt.R[i]) : null;
+      [[i === 0 ? 0 : sup[i], pm.x, i], [pm.x, i + 1 === last ? L : sup[i + 1], i + 1]].forEach(([a, b, k]) => {
+        const interior = k > 0 && k < last, Pn = interior ? Math.min(steelP(secAt(model, res, sup[k])), 0.45 * fc * beff * ts) : 0;
+        const PT = Pp + Pn, Lr = Math.abs(b - a), Fr = Rsp ? PT * Lr / Rsp : 0, P = Math.hypot(PT, Fr), nReq = P / Qr;
+        out.regions.push({ x0: Math.min(a, b), x1: Math.max(a, b), span: i + 1, Pp, Pn, F: Fr, P, nReq, pStr: Lr > 0 ? Lr * 12 * n / nReq : Infinity, interior });
+      });
+    }
+    // zones: at the points of interest, the smaller of the fatigue and strength pitch, rounded down to the increment
+    // (3 in.; to the quarter inch below that near 6d), merged when equal; then short zones are folded into the neighbor
+    // with the closer pitch, so the layout stays buildable
+    const inc = +opt.inc > 0 ? +opt.inc : 3, minZ = +opt.minZone > 0 ? +opt.minZone : 10;
+    const xs = [0].concat(res.pois.map(p => p.x)).concat([L]).filter((v, k, a) => k === 0 || v > a[k - 1] + 1e-6);
+    const req = x => { const r = out.regions.find(q => x >= q.x0 - 1e-6 && x <= q.x1 + 1e-6); const f = pf.filter(q => Math.abs(q.x - x) < 1e-6).reduce((a, q) => Math.min(a, q.p), Infinity); return Math.min(pmax, r ? r.pStr : Infinity, f); };
+    const quant = pr => { const q = Math.floor(pr / inc + 1e-9) * inc; return q >= pmin - 1e-9 ? q : Math.max(0.25, Math.floor(pr * 4 + 1e-9) / 4); };
+    for (let k = 0; k < xs.length - 1; k++) {
+      const a = xs[k], b = xs[k + 1], pr = Math.min(req(a), req(b)), p = quant(pr);
+      const z = out.zones[out.zones.length - 1];
+      if (z && z.p === p && Math.abs(z.x1 - a) < 1e-6) z.x1 = b; else out.zones.push({ x0: a, x1: b, p, ng: pr < pmin - 1e-9 });
+    }
+    for (let guard = 0; guard < 200 && out.zones.length > 1; guard++) {
+      // the shortest zone under the limit: minZone ft, or a fifth of the span it sits in if that is longer
+      const spanL = x => { for (let i = 0; i < sup.length - 1; i++) if (x <= sup[i + 1] + 1e-6) return sup[i + 1] - sup[i]; return sup[last] - sup[last - 1]; };
+      let k = -1, m = Infinity; out.zones.forEach((z, j) => { const w = z.x1 - z.x0, lim = Math.max(minZ, 0.2 * spanL((z.x0 + z.x1) / 2)); if (w < lim - 1e-9 && w / lim < m) { m = w / lim; k = j; } });
+      if (k < 0) break;
+      const z = out.zones[k], a = out.zones[k - 1], b = out.zones[k + 1], nb = !a ? b : !b ? a : (a.p <= b.p ? a : b), lo = nb === a ? k - 1 : k;
+      out.zones.splice(lo, 2, { x0: Math.min(z.x0, nb.x0), x1: Math.max(z.x1, nb.x1), p: Math.min(z.p, nb.p), ng: z.ng || nb.ng });
+      for (let j = out.zones.length - 1; j > 0; j--) if (out.zones[j].p === out.zones[j - 1].p) { out.zones[j - 1].x1 = out.zones[j].x1; out.zones[j - 1].ng = out.zones[j - 1].ng || out.zones[j].ng; out.zones.splice(j, 1); }
+    }
+    out.zones.forEach(z => { z.rows = Math.ceil((z.x1 - z.x0) * 12 / z.p - 1e-9); z.count = z.rows * n; });
+    out.regions.forEach(r => { r.nProv = out.zones.reduce((s, z) => s + Math.max(0, Math.min(z.x1, r.x1) - Math.max(z.x0, r.x0)) * 12 / z.p * n, 0); r.ok = r.nProv >= r.nReq - 1e-6; });
+    if (out.zones.some(z => z.ng)) notes.push(`Required pitch is under 6d (${frac(pmin)} in.) somewhere: use more studs per row or a larger diameter.`);
+    const bt = Math.min(...res.secTable.map(t => t.P.g.bt)), need = (n - 1) * 4 * d + d + 2;
+    if (bt < need) notes.push(`${n} studs across a ${frac(bt)} in. top flange: 4d apart and 1 in. from the edges needs ${frac(need)} in.`);
+    notes.push(`${out.combo}: Zr = ${(Zr).toFixed(2)} kip per stud${inf ? '' : ', N = ' + N.toExponential(2)}; Qr = ${Qr.toFixed(1)} kip.`);
+    return out;
+  }
+
+  // ---------- elevation ----------
+  // opt: { width (px), X (x scale ft -> px, optional, with x0/x1 the drawn span), studs, braces: [x], sel (x), stiff: true }
+  function svg(model, res, opt) {
+    opt = opt || {};
+    const sup = res.supX, L = sup[sup.length - 1], W = opt.width || 860, padL = opt.padL != null ? opt.padL : 40, padR = opt.padR != null ? opt.padR : 20;
+    const X = opt.X || (v => padL + (W - padL - padR) * v / L);
+    const secs = model.ranges.map(r => ({ r, P: res.secTable.find(t => t.id === r.sec) })).filter(q => q.P);
+    const dMax = Math.max(...secs.map(q => q.P.P.g.d)), webH = 64, k = webH / dMax, ft = t => Math.max(2.5, Math.min(12, t * 4)); // flange thickness drawn x4 (min 2.5 px)
+    const studs = opt.studs, Hs = studs && studs.zones.length ? 24 : 0, yTop = 36 + Hs, H = yTop + webH + 62;
+    const C = { ink: 'var(--ink, #1f2a2e)', mute: 'var(--muted, #5b6770)', line: 'var(--line, #c9d0d4)', web: 'var(--sunk, #e8ecee)', fl: 'var(--girder, var(--accent, #2f6f8f))', deck: 'var(--line, #c9d0d4)', stud: 'var(--accent, #2f6f8f)', sup: 'var(--surface, #fff)' };
+    let s = `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Girder elevation: plates, bearings, cross-frames and shear studs" style="font-family:var(--f-mono, ui-monospace, monospace);font-size:10.5px;display:block">`;
+    const T = (x, y, t, a, c, w) => `<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" text-anchor="${a || 'middle'}" fill="${c || C.mute}"${w ? ' font-weight="600"' : ''}>${esc(t)}</text>`;
+    // spans and bearings
+    model.spans.forEach((sp, i) => { const a = sup[i], b = sup[i + 1]; s += T((X(a) + X(b)) / 2, 12, (model.spans.length <= 6 ? 'Span ' + (i + 1) + ' · ' : (i + 1) + ' · ') + ftIn(sp), 'middle', C.ink, true); });
+    // plates: web, then flanges (thickness exaggerated), top-of-steel level
+    const yB = q => yTop + q.P.P.g.d * k; // bottom of this section's bottom flange
+    secs.forEach(q => { const g = q.P.P.g, x0 = X(Math.max(0, q.r.from)), x1 = X(Math.min(L, q.r.to)), w = Math.max(1, x1 - x0), tt = ft(g.tt), tb = ft(g.tb), yb = yB(q);
+      s += `<rect x="${x0.toFixed(1)}" y="${(yTop + tt).toFixed(1)}" width="${w.toFixed(1)}" height="${Math.max(1, yb - tb - yTop - tt).toFixed(1)}" fill="${C.web}" stroke="${C.line}" stroke-width=".6"/>`;
+      s += `<rect x="${x0.toFixed(1)}" y="${yTop}" width="${w.toFixed(1)}" height="${tt.toFixed(1)}" fill="${C.fl}"/>`;
+      s += `<rect x="${x0.toFixed(1)}" y="${(yb - tb).toFixed(1)}" width="${w.toFixed(1)}" height="${tb.toFixed(1)}" fill="${C.fl}"/>`;
+      const lab = (t, y) => (w > t.length * 6.3 + 6 ? T((x0 + x1) / 2, y, t) : '');
+      s += lab(`PL ${frac(g.bt)}×${frac(g.tt)}`, 28);
+      s += lab(`PL ${frac(g.bb)}×${frac(g.tb)}`, yb + 12);
+      if (w > 90) s += T((x0 + x1) / 2, (yTop + tt + yb - tb) / 2 + 4, `Web ${frac(g.D)}×${frac(g.tw)}`);
+    });
+    // section changes: dashed line and distance from the girder start
+    // labels on up to two rows, left out where they would still collide
+    const rowEnd = [-1e9, -1e9];
+    model.ranges.slice(0, -1).forEach(r => { if (r.to <= 0 || r.to >= L) return; const x = X(r.to), t = ftIn(r.to), w = t.length * 6.3;
+      s += `<line x1="${x.toFixed(1)}" y1="${yTop - 2}" x2="${x.toFixed(1)}" y2="${yTop + webH + 18}" stroke="${C.mute}" stroke-width=".7" stroke-dasharray="3 2"/>`;
+      const row = x - w / 2 > rowEnd[0] + 4 ? 0 : x - w / 2 > rowEnd[1] + 4 ? 1 : -1; if (row >= 0) { rowEnd[row] = x + w / 2; s += T(x, yTop + webH + 30 + 12 * row, t); } });
+    // cross-frames / bracing
+    (opt.braces || res.braces || []).forEach(b => { if (sup.some(x => Math.abs(x - b) < 0.01) || b <= 0 || b >= L) return; const x = X(b);
+      s += `<line x1="${x.toFixed(1)}" y1="${(yTop + 6).toFixed(1)}" x2="${x.toFixed(1)}" y2="${(yTop + webH - 4).toFixed(1)}" stroke="${C.ink}" stroke-width="1" opacity=".45"/>`; });
+    // bearings
+    sup.forEach((x, i) => { const y = yTop + webH + 4, end = i === 0 || i === sup.length - 1;
+      s += `<path d="M${X(x).toFixed(1)} ${y}l-6 10h12z" fill="${end ? C.sup : C.ink}" stroke="${C.ink}" stroke-width="1.1"/>`; });
+    // shear stud zones over the top flange: tick marks at a drawn pitch, the zone's spacing above
+    if (Hs) {
+      const yS = yTop - 1;
+      studs.zones.forEach((z, j) => { const x0 = X(z.x0), x1 = X(z.x1), w = x1 - x0;
+        s += `<line x1="${(x0 + 1).toFixed(1)}" y1="${yS - Hs + 6}" x2="${(x1 - 1).toFixed(1)}" y2="${yS - Hs + 6}" stroke="${z.ng ? 'var(--bad, #b3261e)' : C.stud}" stroke-width="1"/>`;
+        s += `<line x1="${x0.toFixed(1)}" y1="${yS - Hs + 2}" x2="${x0.toFixed(1)}" y2="${yS}" stroke="${C.stud}" stroke-width=".7"/>` + (j === studs.zones.length - 1 ? `<line x1="${x1.toFixed(1)}" y1="${yS - Hs + 2}" x2="${x1.toFixed(1)}" y2="${yS}" stroke="${C.stud}" stroke-width=".7"/>` : '');
+        const step = Math.max(3, z.p / 12 * (X(1) - X(0))); for (let x = x0 + step / 2; x < x1 - 1; x += step) s += `<line x1="${x.toFixed(1)}" y1="${yS - 6}" x2="${x.toFixed(1)}" y2="${yS}" stroke="${C.stud}" stroke-width=".8"/>`;
+        const t = `${studs.n} @ ${frac(z.p)}″`; if (w > t.length * 6 + 4) s += T((x0 + x1) / 2, yS - Hs + 2, t, 'middle', z.ng ? 'var(--bad, #b3261e)' : C.stud);
+      });
+    }
+    if (opt.sel != null) s += `<line x1="${X(opt.sel).toFixed(1)}" x2="${X(opt.sel).toFixed(1)}" y1="20" y2="${H - 4}" stroke="var(--accent, #2f6f8f)" stroke-width="1.5"/>`;
+    return s + '</svg>';
+  }
+  // a small table of the stud zones (HTML)
+  function zoneTable(st) {
+    if (!st || !st.zones.length) return '';
+    const fx = (v, d) => (+v).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+    return `<table class="res"><thead><tr><th class="l">Zone</th><th>From, ft</th><th>To, ft</th><th>Pitch</th><th>Rows</th><th>Studs</th></tr></thead><tbody>${st.zones.map((z, i) => `<tr><td class="l">${i + 1}</td><td>${fx(z.x0, 2)}</td><td>${fx(z.x1, 2)}</td><td${z.ng ? ' class="neg"' : ''}>${st.n} @ ${frac(z.p)}″</td><td>${z.rows}</td><td>${z.count}</td></tr>`).join('')}</tbody></table>`;
+  }
+  const api = { studs, svg, zoneTable, frac, ftIn };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.LGElev = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+</script>
 <script id="lg-report">
 /* Standard 14 font metrics (Adobe AFM via ReportLab): widths per 1000 em, WinAnsi codes; Symbol map unicode -> [code, width] */
 var PDF_METRICS = {"w":{"Helvetica":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584,350,556,350,222,556,333,1000,556,556,333,1000,667,333,1000,350,611,350,350,222,222,333,333,350,556,1000,333,1000,500,333,944,350,500,667,278,333,556,556,556,556,260,556,333,737,370,556,584,333,737,333,400,584,333,333,333,556,537,278,333,333,365,556,834,834,834,611,667,667,667,667,667,667,1000,722,667,667,667,667,278,278,278,278,722,722,778,778,778,778,778,584,778,722,722,722,722,667,667,611,556,556,556,556,556,556,889,500,556,556,556,556,278,278,278,278,556,556,556,556,556,556,556,584,611,556,556,556,556,500,556,500],"Helvetica-Bold":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,278,333,474,556,556,889,722,238,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,333,333,584,584,584,611,975,722,722,722,722,667,611,778,722,278,556,722,611,833,722,778,667,778,722,667,611,722,667,944,667,667,611,333,278,333,584,556,333,556,611,556,611,556,333,611,611,278,278,556,278,889,611,611,611,611,389,556,333,611,556,778,556,556,500,389,280,389,584,350,556,350,278,556,500,1000,556,556,333,1000,667,333,1000,350,611,350,350,278,278,500,500,350,556,1000,333,1000,556,333,944,350,500,667,278,333,556,556,556,556,280,556,333,737,370,556,584,333,737,333,400,584,333,333,333,611,556,278,333,333,365,556,834,834,834,611,722,722,722,722,722,722,1000,722,667,667,667,667,278,278,278,278,722,722,778,778,778,778,778,584,778,722,722,722,722,667,667,611,556,556,556,556,556,556,889,556,556,556,556,556,278,278,278,278,611,611,611,611,611,611,611,584,611,611,611,611,611,556,611,556],"Helvetica-Oblique":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584,350,556,350,222,556,333,1000,556,556,333,1000,667,333,1000,350,611,350,350,222,222,333,333,350,556,1000,333,1000,500,333,944,350,500,667,278,333,556,556,556,556,260,556,333,737,370,556,584,333,737,333,400,584,333,333,333,556,537,278,333,333,365,556,834,834,834,611,667,667,667,667,667,667,1000,722,667,667,667,667,278,278,278,278,722,722,778,778,778,778,778,584,778,722,722,722,722,667,667,611,556,556,556,556,556,556,889,500,556,556,556,556,278,278,278,278,556,556,556,556,556,556,556,584,611,556,556,556,556,500,556,500],"Courier":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600]},"win":{"32":32,"33":33,"34":34,"35":35,"36":36,"37":37,"38":38,"39":39,"40":40,"41":41,"42":42,"43":43,"44":44,"45":45,"46":46,"47":47,"48":48,"49":49,"50":50,"51":51,"52":52,"53":53,"54":54,"55":55,"56":56,"57":57,"58":58,"59":59,"60":60,"61":61,"62":62,"63":63,"64":64,"65":65,"66":66,"67":67,"68":68,"69":69,"70":70,"71":71,"72":72,"73":73,"74":74,"75":75,"76":76,"77":77,"78":78,"79":79,"80":80,"81":81,"82":82,"83":83,"84":84,"85":85,"86":86,"87":87,"88":88,"89":89,"90":90,"91":91,"92":92,"93":93,"94":94,"95":95,"96":96,"97":97,"98":98,"99":99,"100":100,"101":101,"102":102,"103":103,"104":104,"105":105,"106":106,"107":107,"108":108,"109":109,"110":110,"111":111,"112":112,"113":113,"114":114,"115":115,"116":116,"117":117,"118":118,"119":119,"120":120,"121":121,"122":122,"123":123,"124":124,"125":125,"126":126,"127":127,"8364":128,"8218":130,"402":131,"8222":132,"8230":133,"8224":134,"8225":135,"710":136,"8240":137,"352":138,"8249":139,"338":140,"381":142,"8216":145,"8217":146,"8220":147,"8221":148,"8226":149,"8211":150,"8212":151,"732":152,"8482":153,"353":154,"8250":155,"339":156,"382":158,"376":159,"160":160,"161":161,"162":162,"163":163,"164":164,"165":165,"166":166,"167":167,"168":168,"169":169,"170":170,"171":171,"172":172,"173":173,"174":174,"175":175,"176":176,"177":177,"178":178,"179":179,"180":180,"181":181,"182":182,"183":183,"184":184,"185":185,"186":186,"187":187,"188":188,"189":189,"190":190,"191":191,"192":192,"193":193,"194":194,"195":195,"196":196,"197":197,"198":198,"199":199,"200":200,"201":201,"202":202,"203":203,"204":204,"205":205,"206":206,"207":207,"208":208,"209":209,"210":210,"211":211,"212":212,"213":213,"214":214,"215":215,"216":216,"217":217,"218":218,"219":219,"220":220,"221":221,"222":222,"223":223,"224":224,"225":225,"226":226,"227":227,"228":228,"229":229,"230":230,"231":231,"232":232,"233":233,"234":234,"235":235,"236":236,"237":237,"238":238,"239":239,"240":240,"241":241,"242":242,"243":243,"244":244,"245":245,"246":246,"247":247,"248":248,"249":249,"250":250,"251":251,"252":252,"253":253,"254":254,"255":255},"sym":{"8704":[34,713],"8707":[36,549],"8715":[39,439],"8727":[42,500],"8722":[45,549],"8773":[64,549],"913":[65,722],"914":[66,667],"935":[67,722],"8710":[68,612],"917":[69,611],"934":[70,763],"915":[71,603],"919":[72,722],"921":[73,333],"977":[74,631],"922":[75,722],"923":[76,686],"924":[77,889],"925":[78,722],"927":[79,722],"928":[80,768],"920":[81,741],"929":[82,556],"931":[83,592],"932":[84,611],"933":[85,690],"962":[86,439],"8486":[87,768],"926":[88,645],"936":[89,795],"918":[90,611],"8756":[92,863],"8869":[94,658],"63717":[96,500],"945":[97,631],"946":[98,549],"967":[99,549],"948":[100,494],"949":[101,439],"966":[102,521],"947":[103,411],"951":[104,603],"953":[105,329],"981":[106,603],"954":[107,549],"955":[108,549],"957":[110,521],"959":[111,549],"960":[112,549],"952":[113,521],"961":[114,549],"963":[115,603],"964":[116,439],"965":[117,576],"982":[118,713],"969":[119,686],"958":[120,493],"968":[121,686],"950":[122,494],"8764":[126,549],"8364":[160,750],"978":[161,620],"8242":[162,247],"8804":[163,549],"8260":[164,167],"8734":[165,713],"9827":[167,753],"9830":[168,753],"9829":[169,753],"9824":[170,753],"8596":[171,1042],"8592":[172,987],"8593":[173,603],"8594":[174,987],"8595":[175,603],"8243":[178,411],"8805":[179,549],"8733":[181,713],"8706":[182,494],"8226":[183,460],"8800":[185,549],"8801":[186,549],"8776":[187,549],"8230":[188,1000],"63718":[189,603],"63719":[190,1000],"8629":[191,658],"8501":[192,823],"8465":[193,686],"8476":[194,795],"8472":[195,987],"8855":[196,768],"8853":[197,768],"8709":[198,823],"8745":[199,768],"8746":[200,768],"8835":[201,713],"8839":[202,713],"8836":[203,713],"8834":[204,713],"8838":[205,713],"8712":[206,713],"8713":[207,713],"8736":[208,768],"8711":[209,713],"63194":[210,790],"63193":[211,790],"63195":[212,890],"8719":[213,823],"8730":[214,549],"8901":[215,250],"8743":[217,603],"8744":[218,603],"8660":[219,1042],"8656":[220,987],"8657":[221,603],"8658":[222,987],"8659":[223,603],"9674":[224,494],"9001":[225,329],"63720":[226,790],"63721":[227,790],"63722":[228,786],"8721":[229,713],"63723":[230,384],"63724":[231,384],"63725":[232,384],"63726":[233,384],"63727":[234,384],"63728":[235,384],"63729":[236,494],"63730":[237,494],"63731":[238,494],"63732":[239,494],"9002":[241,329],"8747":[242,274],"8992":[243,686],"63733":[244,686],"8993":[245,686],"63734":[246,384],"63735":[247,384],"63736":[248,384],"63737":[249,384],"63738":[250,384],"63739":[251,384],"63740":[252,494],"63741":[253,494],"63742":[254,494]}};
@@ -4541,12 +4705,37 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     };
   }
 
-  // cross-frame layout. cfg: { spacing (ft, largest spacing; panels per span are rounded up), panels: [per span], orient: 'auto'|'normal'|'skew', atSupports (bool),
-  // clear (ft, least distance from a bearing), maxLb, remove: [ids], add: [{ gA, uA, gB, uB }] }
+  // cross-frame layout. cfg: { auto (false: custom), spacing (ft, largest spacing; panels per span are rounded up), panels: [per span],
+  // orient: 'auto'|'normal'|'skew', atSupports (bool, either mode), clear (ft, least distance from a bearing), maxLb, remove: [ids],
+  // custom: [{ gA, gB, rel (spacings from the previous cross-frame, else distances from the girder start), rows: [{ a, b, n }] }],
+  // add: [{ gA, uA, gB, uB }] (earlier files; read as custom when auto is off) }
   // Lines are cut across all girders from points along a reference girder (the middle one); a cross-frame is kept in a
   // bay only where both of its ends land inside a span of each girder and clear of the bearings. AASHTO 6.7.4.2: with
   // a skew of 20° or less the intermediate cross-frames may be parallel to the skew; above 20° they are normal to the
   // girders, which near a skewed support leaves them discontinuous.
+  // custom cross-frame stations: each bay's rows as positions along its two girders. rel: the first row is the distance
+  // from each girder's start, later rows the spacing from the previous cross-frame, repeated n times; else each row is a
+  // position. A blank on the second girder takes the first girder's value. Earlier files' add list counts as absolute rows
+  function customStations(cfg) {
+    const res = [], v = x => (x === '' || x == null || !isFinite(+x) ? null : +x);
+    const bays = Array.isArray(cfg.custom) && cfg.custom.length ? cfg.custom : addToCustom(cfg.add || []);
+    bays.forEach(bay => {
+      let ua = 0, ub = 0;
+      (bay.rows || []).forEach(r => {
+        const a = v(r.a); if (a == null) return; const b = v(r.b) != null ? v(r.b) : a;
+        if (bay.rel) { const n = Math.max(1, Math.round(v(r.n) || 1)); for (let i = 0; i < n; i++) { ua += a; ub += b; res.push({ gA: bay.gA, gB: bay.gB, uA: ua, uB: ub }); } }
+        else res.push({ gA: bay.gA, gB: bay.gB, uA: a, uB: b });
+      });
+    });
+    return res;
+  }
+  // the earlier list of single cross-frames, grouped into bays of absolute rows
+  function addToCustom(add) {
+    const m = new Map();
+    (add || []).forEach(x => { const k = x.gA + '|' + x.gB; if (!m.has(k)) m.set(k, { gA: x.gA, gB: x.gB, rel: false, rows: [] }); m.get(k).rows.push({ a: +x.uA, b: +x.uB }); });
+    m.forEach(b => b.rows.sort((p, q) => p.a - q.a));
+    return [...m.values()];
+  }
   function crossFrames(cfg, G, order, src, warnings, memb) {
     const out = [], sp = num(cfg.spacing) > 0 ? num(cfg.spacing) : 20, clear = num(cfg.clear) >= 0 ? num(cfg.clear) : 2;
     const ref = order[Math.floor((order.length - 1) / 2)];
@@ -4603,7 +4792,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
       }
       return us;
     };
-    const orient = cfg.orient || 'auto', auto = cfg.auto !== false; // auto false: only the cross-frames listed in add
+    const orient = cfg.orient || 'auto', auto = cfg.auto !== false; // auto false: custom, only the cross-frames listed by bay
     // cross-frames at listed spacings along one girder (as MDX's BR input), measured from its first bearing, on lines
     // normal to that girder across all the girders; this replaces the equal-panel layout
     const at = cfg.atRef && Array.isArray(cfg.atRef.spacing) && cfg.atRef.spacing.filter(v => +v > 0).length ? cfg.atRef : null;
@@ -4664,10 +4853,20 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
         }
       });
     });
-    // along the support lines, between neighboring girders that both bear there
-    if (auto && cfg.atSupports !== false) src.supports.forEach(q => {
+    // custom: listed by bay, at distances from each girder's start or at spacings from the previous cross-frame
+    if (!auto) customStations(cfg).forEach(x => {
+      const a = G.find(g => g.id === x.gA), b = G.find(g => g.id === x.gB);
+      if (!a || !b) { warnings.push('Custom cross-frames: bay ' + x.gA + '–' + x.gB + ' names a girder that does not exist.'); return; }
+      if (!(x.uA > 0 && x.uA < a.L) || !(x.uB > 0 && x.uB < b.L)) { warnings.push(`Custom cross-frame ${x.gA}–${x.gB} at ${x.uA.toFixed(2)} / ${x.uB.toFixed(2)} ft is off the girders (${a.id} is ${a.L.toFixed(2)} ft long, ${b.id} ${b.L.toFixed(2)} ft); left out.`); return; }
+      out.push({ gA: a.id, uA: x.uA, gB: b.id, uB: x.uB, bay: Math.min(a.pos, b.pos) + 1, tag: 'custom' });
+    });
+    // along the support lines, between neighboring girders that both bear there (either layout); one already listed
+    // there by hand stands for it
+    if (cfg.atSupports !== false) src.supports.forEach(q => {
       const hits = order.map(g => { const b = g.brg.find(x => x.support === q.id); return b ? { g, u: b.u } : null; }).filter(Boolean);
-      hits.slice(1).forEach((hb, m) => { const ha = hits[m]; out.push({ gA: ha.g.id, uA: ha.u, gB: hb.g.id, uB: hb.u, bay: ha.g.pos + 1, tag: 'support', support: q.id }); });
+      hits.slice(1).forEach((hb, m) => { const ha = hits[m];
+        if (out.some(x => x.gA === ha.g.id && x.gB === hb.g.id && Math.abs(x.uA - ha.u) < 0.5 && Math.abs(x.uB - hb.u) < 0.5)) return;
+        out.push({ gA: ha.g.id, uA: ha.u, gB: hb.g.id, uB: hb.u, bay: ha.g.pos + 1, tag: 'support', support: q.id }); });
     });
     // an automatic cross-frame at a diaphragm is the diaphragm: drop it
     if (memb && memb.length) {
@@ -4675,8 +4874,8 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
       const onD = (g, u) => (at.get(g) || []).some(v => Math.abs(v - u) < Math.max(clear, 0.5));
       for (let i = out.length - 1; i >= 0; i--) if (out[i].tag === 'intermediate' && (onD(out[i].gA, out[i].uA) || onD(out[i].gB, out[i].uB))) out.splice(i, 1);
     }
-    // user changes
-    (cfg.add || []).forEach((x, k) => {
+    // cross-frames added to the automatic layout by earlier versions (custom reads them above)
+    if (auto) (cfg.add || []).forEach((x, k) => {
       const a = G.find(g => g.id === x.gA), b = G.find(g => g.id === x.gB);
       if (!a || !b) { warnings.push('Added cross-frame ' + (k + 1) + ' names a girder that does not exist.'); return; }
       out.push({ gA: a.id, uA: +x.uA, gB: b.id, uB: +x.uB, bay: Math.min(a.pos, b.pos) + 1, tag: 'added' });
@@ -4793,7 +4992,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
       diaphragms: ents.filter(e => e.role === 'diaphragm').map((e, j) => Object.assign({ id: 'D' + (j + 1) }, twoPt(e))),
       crossframes: { auto: false, add: [] }, origin: o, scale: k };
     // name girders left to right, supports in order along the girders
-    const tmp = build(Object.assign({}, m, { crossframes: { auto: false } }));
+    const tmp = build(Object.assign({}, m, { crossframes: { auto: false, atSupports: false } }));
     const ren = new Map(tmp.order.map((id, j) => [id, 'G' + (j + 1)]));
     m.girders.forEach(g => { g.id = ren.get(g.id); }); m.girders.sort((a, b) => +a.id.slice(1) - +b.id.slice(1));
     const ref = tmp.girders.find(g => g.id === tmp.order[0]);
@@ -4801,7 +5000,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     const so = m.supports.map((s, j) => j).sort((a, b) => supU[a] - supU[b]);
     m.supports = so.map((j, n) => Object.assign(m.supports[j], { id: n === 0 || n === so.length - 1 ? 'Abut ' + (n === 0 ? 1 : 2) : 'Pier ' + n, kind: n === 0 || n === so.length - 1 ? 'abutment' : 'pier' }));
     // cross-frame lines: attach each end to the girder it touches
-    const fr = build(Object.assign({}, m, { crossframes: { auto: false } }));
+    const fr = build(Object.assign({}, m, { crossframes: { auto: false, atSupports: false } }));
     ents.filter(e => e.role === 'crossframe').forEach(e => {
       const ends = [e.pts[0], e.pts[e.pts.length - 1]].map(p => {
         let best = null;
@@ -4850,7 +5049,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     return o.join('\n') + '\n';
   }
 
-  root.G2D = { alignment, poly, lineHits, build, readDXF, dxfToModel, toDXF, fromConcentric, version: '0.1' };
+  root.G2D = { alignment, poly, lineHits, build, readDXF, dxfToModel, toDXF, fromConcentric, addToCustom, customStations, version: '0.1' };
 })(typeof window !== 'undefined' ? window : globalThis);
 
 // Steel 2D Grillage: section properties and the grid solver (phase 2). Units: kip, ft inside the solver; section
@@ -5294,10 +5493,14 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
   // others named with it, its lengths scaled to each girder's length (radial on a concentric curve)
   function sectionFn(F, sections) {
     const byG = new Map(), errs = [];
-    const all = F.order.slice();
+    // a table with its girders left blank serves every girder no other table names (the first such table; whatever the order)
+    const idsOf = t => String(t.girders || '').split(/[\s,;]+/).filter(Boolean), named = new Set((sections || []).flatMap(idsOf));
+    let blankUsed = false;
     (sections || []).forEach((t, k) => {
-      const ids = String(t.girders || '').split(/[\s,;]+/).filter(Boolean);
-      const list = ids.length ? ids : all.filter(id => !byG.has(id));
+      const ids = idsOf(t);
+      if (!ids.length && blankUsed) { errs.push(`Section table ${k + 1} has no girders named, and an earlier table already serves the girders no table names: name its girders.`); return; }
+      ids.forEach(id => { if (byG.has(id)) errs.push(`${id} is named in more than one section table; table ${k + 1} is used.`); });
+      const list = ids.length ? ids : (blankUsed = true, F.order.filter(id => !named.has(id)));
       const rows = (t.rows || []).map(r => ({ L: num(r.L), D: num(r.D), tw: num(r.tw), bt: num(r.bt), tt: num(r.tt), bb: num(r.bb), tb: num(r.tb) }));
       rows.forEach((r, i) => { ['D', 'tw', 'bt', 'tt', 'bb', 'tb'].forEach(q => { if (!(r[q] > 0)) errs.push(`Section table ${k + 1}, row ${i + 1}: ${q} must be a positive number.`); });
         if (i < rows.length - 1 && !(r.L > 0)) errs.push(`Section table ${k + 1}, row ${i + 1}: give its length (only the last row runs to the end).`); });
@@ -5703,7 +5906,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     const tL = Math.max(...st.map(x => x.cL)), tR = Math.min(...st.map(x => x.cR));
     // the roadway's width before the end cuts (lanes are laid out on the full roadway), then the cut at the end supports
     const wMax0 = tL - tR, wMin0 = Math.min(...st.map(x => x.cL - x.cR));
-    st.forEach(x => { x.cut = x.hi < x.cL - 1e-6 || x.lo > x.cR + 1e-6; x.cL = Math.min(x.cL, x.hi); x.cR = Math.max(x.cR, x.lo); });
+    st.forEach(x => { x.cL0 = x.cL; x.cR0 = x.cR; x.cut = x.hi < x.cL - 1e-6 || x.lo > x.cR + 1e-6; x.cL = Math.min(x.cL, x.hi); x.cR = Math.max(x.cR, x.lo); });
     const varies = st.some(x => x.cut || Math.abs(x.cL - tL) > 0.5 || Math.abs(x.cR - tR) > 0.5);
     return { st, ds, tL, tR, ref, varies, wMin: wMin0, wMax: wMax0 };
   }
@@ -5791,6 +5994,26 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     return res;
   }
 
+  // pedestrian load (3.6.1.6) on the sidewalks just outside the roadway edges, on the adverse parts of the surface (as the
+  // lane load): kip of response per ksf, for the positive and the negative parts. ped: { L, R (sidewalk widths, ft, out
+  // from each roadway edge; 2 ft or less carries none), q (ksf) }
+  function pedestrian(IFr, grid, ped) {
+    let pos = 0, neg = 0; const sides = [[+ped.L || 0, 1], [+ped.R || 0, -1]].filter(([w]) => w > 2 + 1e-9); if (!sides.length) return { pos, neg };
+    grid.st.forEach((row, k) => {
+      const wk = (k === 0 || k === grid.st.length - 1 ? 0.5 : 1) * grid.ds;
+      sides.forEach(([w, sg]) => {
+        const e = sg > 0 ? row.cL0 : row.cR0, n = Math.max(2, Math.ceil(w / 0.5)), dt = w / n, ts = [];
+        for (let j = 0; j < n; j++) { const t = e + sg * (j + 0.5) * dt; if (t >= row.lo - 1e-9 && t <= row.hi + 1e-9) ts.push(t); }
+        if (!ts.length) return;
+        const v = surfaceRow(IFr, row, ts); for (let j = 0; j < v.length; j++) { if (v[j] > 0) pos += v[j] * dt * wk; else neg -= v[j] * dt * wk; }
+      });
+    });
+    return { pos: pos * ped.q, neg: neg * ped.q };
+  }
+  // with a pedestrian load, the sidewalks count as one more loaded lane for the multiple presence factor (3.6.1.1.2): each
+  // count of vehicle lanes is taken again with PL added at the factor for one lane more; the larger governs
+  const withPed = (p, pl) => { let v = p.v; (p.byM || []).forEach((x, i) => { v = Math.max(v, (x / mpf(i + 1) + pl) * mpf(i + 2)); }); (p.byM9 || []).forEach((x, i) => { v = Math.max(v, (x / mpf(i + 1) + pl) * mpf(i + 2)); }); return Math.max(v, pl); };
+
   // opt.wheels: wheel-factor sets [{fL, fR}] (centrifugal force and superelevation, AASHTO 3.6.3); the envelope of all
   function liveLoad(R, opt, onProgress) {
     opt = Object.assign({ IM: 0.33, ds: 2, spacings: [14, 18, 22, 26, 30], wheels: [{ fL: 1, fR: 1 }] }, opt || {});
@@ -5799,6 +6022,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     const t1 = Date.now();
     const grid = deckGrid(R, opt.ds, opt.curbs);
     const W = grid.tL - grid.tR, nt = Math.max(1, Math.floor(W + 1e-6) + 1), ts = Array.from({ length: nt }, (_, j) => grid.tR + j);
+    const ped = opt.ped && ((+opt.ped.L || 0) > 2 || (+opt.ped.R || 0) > 2) ? { L: +opt.ped.L || 0, R: +opt.ped.R || 0, q: +opt.ped.q > 0 ? +opt.ped.q : 0.075 } : null;
     const out = inf.resps.map((r, i) => {
       if (onProgress && i % 40 === 0) onProgress(0.3 + 0.7 * i / inf.resps.length);
       const S = grid.st.map(row => { const v = surfaceRow(inf.IF[i], row, ts); if (grid.varies) for (let j = 0; j < ts.length; j++) if (ts[j] > row.cL + 1e-6 || ts[j] < row.cR - 1e-6) v[j] = 0; return v; });
@@ -5806,19 +6030,20 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
       const pier = r.kind === 'R' && R.md.F.supports.some(q => q.id === r.support && q.kind !== 'abutment');
       const dual = r.kind === 'M' && G.at(R.res.deck, r.g, r.u).M < 0 ? -1 : pier ? 1 : 0;
       let mx = 0, mn = 0, fmx = 0, fmn = 0, dmn = 0, dmx = 0;
+      const pl = ped ? pedestrian(inf.IF[i], grid, ped) : null;
       opt.wheels.forEach(wf => {
         const p = place(S, grid.ds, nt, Object.assign({}, opt, wf, { dual, defl: r.kind === 'D' }));
-        mx = Math.max(mx, p[1].v); mn = Math.min(mn, -p[-1].v); fmx = Math.max(fmx, p[1].fat); fmn = Math.min(fmn, -p[-1].fat);
+        mx = Math.max(mx, pl ? withPed(p[1], pl.pos) : p[1].v); mn = Math.min(mn, -(pl ? withPed(p[-1], pl.neg) : p[-1].v)); fmx = Math.max(fmx, p[1].fat); fmn = Math.min(fmn, -p[-1].fat);
         if (r.kind === 'D') { dmx = Math.max(dmx, p[1].defl || 0); dmn = Math.min(dmn, -(p[-1].defl || 0)); }
       });
       const o = { kind: r.kind, g: r.g, span: r.span, pt: r.pt, u: r.u, support: r.support, id: r.id, gA: r.gA, gB: r.gB, member: r.member, tie: r.tie || 0, max: mx, min: mn, fatMax: fmx, fatMin: fmn, dual: !!dual };
       if (r.kind === 'D') { o.deflMax = dmx; o.deflMin = dmn; }
       return o;
     });
-    return { out, W, wMin: grid.wMin, varies: grid.varies, nt, NL: Math.max(1, Math.floor(W / 12 + 1e-6)), ms: { influence: t1 - t0, placement: Date.now() - t1 }, grid: { tL: grid.tL, tR: grid.tR, ds: grid.ds } };
+    return { out, W, wMin: grid.wMin, varies: grid.varies, nt, ped, NL: Math.max(1, Math.floor(W / 12 + 1e-6)), ms: { influence: t1 - t0, placement: Date.now() - t1 }, grid: { tL: grid.tL, tR: grid.tR, ds: grid.ds } };
   }
 
-  Object.assign(G, { liveLoad, llInfluence: influence, llPlace: place, llDeckGrid: deckGrid, llSurfaceRow: surfaceRow });
+  Object.assign(G, { liveLoad, llInfluence: influence, llPlace: place, llDeckGrid: deckGrid, llSurfaceRow: surfaceRow, llPedestrian: pedestrian });
 })(typeof window !== 'undefined' ? window : globalThis);
 
 // Steel 2D Grillage: AASHTO LRFD 10th edition girder checks (phase 5). Each girder becomes a Steel Line Girder model
@@ -6336,7 +6561,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
       ['Deck', fn(+dk.ts, 2) + ' in. slab, ' + fn(+dk.haunch, 2) + ' in. haunch, f′c ' + fn(+dk.fc, 1) + ' ksi, overhangs ' + fn(+dk.ohL, 2) + ' / ' + fn(+dk.ohR, 2) + ' ft, n = ' + fn(R.n, 2) + ' (3n = ' + fn(R.n3, 2) + ')'],
       ['DC2', (ld.dc2 || []).map(q => q.name + ' ' + fn(+q.w, 3) + ' k/ft').join('; ') || 'none'], ['DW', fn(+ld.dw, 1) + ' psf'],
       ['Lack of fit (EL)', R.fit ? R.fit + ', ±4% band on the forcing' : 'not included'],
-      ['Live load', LL ? 'HL-93, ' + LL.NL + ' design lanes on a ' + fx(LL.W, 1) + ' ft roadway' + (LL.varies ? ' (narrowest ' + fx(LL.wMin, 1) + ' ft)' : '') + ', influence surfaces' : 'not run']];
+      ['Live load', LL ? 'HL-93, ' + LL.NL + ' design lanes on a ' + fx(LL.W, 1) + ' ft roadway' + (LL.varies ? ' (narrowest ' + fx(LL.wMin, 1) + ' ft)' : '') + ', influence surfaces' + (LL.ped ? '; pedestrian load ' + fx(LL.ped.q * 1000, 0) + ' psf on ' + [LL.ped.L > 2 ? fx(LL.ped.L, 1) + ' ft (left)' : '', LL.ped.R > 2 ? fx(LL.ped.R, 1) + ' ft (right)' : ''].filter(Boolean).join(' and ') + ' of sidewalk (3.6.1.6), in LL+I' : '') : 'not run']];
     Fl.kv(kvs, { cols: 1, kw: 130 });
 
     // ---- controlling worksheets
@@ -6418,6 +6643,14 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
           Fl.table([{ h: 'Limit state', w: 1.2 }, { h: 'Check', w: 2.6 }, { h: 'At, ft', w: 0.7, a: 'r' }, { h: 'Article', w: 0.9 }, { h: 'Demand', w: 1, a: 'r' }, { h: 'Capacity', w: 1, a: 'r' }, { h: 'Ratio', w: 0.7, a: 'r' }],
             [...by.values()].sort((a, b) => b.ratio - a.ratio).slice(0, 16).map(c => [c.lim, c.what, fx(c.x, 1), c.art || '', fx(c.demand, 1), fx(c.cap, 1), ratioCell(c.ratio)]), { size: 7.2 });
           if (SR && SR._t && SR._t.demandLines) CRIT.forEach(([k, t]) => { const c = g.r.summary && g.r.summary[k]; if (c) girderWorksheet(Fl, SR, g.gid + ' ' + t, c, g.r); });
+          // shear studs (6.10.10): the zones the page shows
+          const EL = ctx.root.LGElev; if (EL && g.model.deck && +g.model.deck.ts > 0) { try {
+            const G0 = F.girders.find(q => q.id === g.gid), q = ctx.doc.studs || {}, st = EL.studs(g.model, g.r, { d: +q.d > 0 ? +q.d : 0.875, n: +q.n > 0 ? +q.n : 3, pmax: +q.pmax > 0 ? +q.pmax : 24, R: G0 ? G0.spans.map(s => (isFinite(s.R) && s.R ? s.R : null)) : null });
+            if (st.zones.length) { Fl.h3(g.gid + ': shear studs (6.10.10), ' + st.n + ' per row, ' + EL.frac(st.d) + ' in. diameter, from the first bearing');
+              Fl.table([{ h: 'Zone', w: 0.5 }, { h: 'From, ft', w: 0.8, a: 'r' }, { h: 'To, ft', w: 0.8, a: 'r' }, { h: 'Pitch, in.', w: 0.8, a: 'r' }, { h: 'Rows', w: 0.6, a: 'r' }, { h: 'Studs', w: 0.6, a: 'r' }],
+                st.zones.map((z, i) => [String(i + 1), fx(z.x0, 2), fx(z.x1, 2), { t: EL.frac(z.p), color: z.ng ? RED : null }, String(z.rows), String(z.count)]), { size: 7.4 });
+              Fl.para(st.notes.join(' ') + ' Strength regions: ' + st.regions.map(r => 'span ' + r.span + (r.interior ? ' to the pier' : '') + ' n ' + fx(r.nProv, 0) + ' ≥ ' + fx(r.nReq, 1) + (r.ok ? '' : ' (short)')).join('; ') + '.', { size: 7.6, color: Fl.pal.mute }); }
+          } catch (e) { /* studs are a convenience here */ } }
         });
         if (CK.deflection && CK.deflection.length) {
           Fl.h3('Live-load deflection (2.5.2.6.2)');
@@ -6904,12 +7137,42 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
 
   // the input for the current mode, and its cross-frame settings
   const inputFor = m => (m === 'concentric' ? doc.concentric : m === 'alignment' ? doc.alignment : doc.xy);
-  const cfg = () => { const I = inputFor(doc.mode === 'dxf' ? 'xy' : doc.mode); I.crossframes = CF(I.crossframes); return I.crossframes; };
+  const cfg = () => {
+    const I = inputFor(doc.mode === 'dxf' ? 'xy' : doc.mode); I.crossframes = CF(I.crossframes); const c = I.crossframes;
+    // earlier files: with the automatic layout off, the added list was the whole layout; it becomes custom bays
+    if (c.auto === false && !(c.custom || []).length && (c.add || []).length) { c.custom = G.addToCustom(c.add); c.add = []; }
+    return c;
+  };
   const engineModel = () => {
     const m = doc.mode === 'dxf' ? 'xy' : doc.mode;
     if (m === 'concentric') return { mode: 'concentric', concentric: doc.concentric };
     return Object.assign({ mode: m }, inputFor(m));
   };
+
+  // the automatic layout as custom bays (absolute rows), to start a custom layout from it; withAdd: earlier added ones too
+  function autoCustom(withAdd) {
+    const M = JSON.parse(JSON.stringify(engineModel())), I = M.mode === 'concentric' ? M.concentric : M;
+    I.crossframes = Object.assign({}, CF(I.crossframes), { auto: true, remove: [], custom: [] }); if (!withAdd) I.crossframes.add = [];
+    let B; try { B = G.build(M); } catch (e) { return []; }
+    const r = v => +(+v).toFixed(2), m = new Map();
+    B.crossframes.filter(x => x.tag !== 'support').forEach(x => { const k = x.gA + '|' + x.gB; if (!m.has(k)) m.set(k, { gA: x.gA, gB: x.gB, rel: false, rows: [] }); m.get(k).rows.push({ a: r(x.uA), b: r(x.uB) }); });
+    return [...m.values()];
+  }
+  // custom rows between positions from each girder's start and spacings from the last (equal spacings become one row, repeated)
+  function relRows(rows) {
+    const out = []; let pa = 0, pb = 0;
+    rows.forEach(q => { const a = +q.a, b = q.b === '' || q.b == null ? a : +q.b, da = +(a - pa).toFixed(4), db = +(b - pb).toFixed(4), l = out[out.length - 1];
+      const row = { a: da, b: Math.abs(db - da) < 1e-6 ? '' : db, n: 1 };
+      if (l && out.length > 1 && l.a === row.a && l.b === row.b) l.n++; else out.push(row); // the first row (from the start) stands alone
+      pa = a; pb = b; });
+    return out;
+  }
+  function absRows(rows) {
+    const out = []; let ua = 0, ub = 0;
+    rows.forEach(q => { const a = +q.a, b = q.b === '' || q.b == null ? a : +q.b, n = Math.max(1, Math.round(+q.n || 1));
+      for (let i = 0; i < n; i++) { ua += a; ub += b; out.push({ a: +ua.toFixed(4), b: Math.abs(ub - ua) < 1e-9 ? '' : +ub.toFixed(4) }); } });
+    return out;
+  }
 
   // ---------- path get/set for the inputs ----------
   const getP = (o, p) => p.split('.').reduce((a, k) => (a == null ? a : a[k]), o);
@@ -7042,38 +7305,59 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
   }
 
   function railCF() {
-    const c = cfg(), base = (doc.mode === 'concentric' ? 'concentric' : doc.mode === 'alignment' ? 'alignment' : 'xy') + '.crossframes';
-    const adds = (c.add || []).map((x, i) => `<tr>
-      <td><input class="t" data-k="${base}.add.${i}.gA" data-t="txt" value="${esc(x.gA)}" list="gids" aria-label="Girder A"></td>
-      <td><input class="n" data-k="${base}.add.${i}.uA" data-t="num" value="${esc(x.uA)}" aria-label="Distance on A"></td>
-      <td><input class="t" data-k="${base}.add.${i}.gB" data-t="txt" value="${esc(x.gB)}" list="gids" aria-label="Girder B"></td>
-      <td><input class="n" data-k="${base}.add.${i}.uB" data-t="num" value="${esc(x.uB)}" aria-label="Distance on B"></td>
-      <td><button data-act="del" data-arr="${base}.add" data-i="${i}" aria-label="Remove">×</button></td></tr>`).join('');
-    return grp('Cross-frames', `<label class="c"><input type="checkbox" data-k="${base}.auto" data-t="bool"${c.auto !== false ? ' checked' : ''}> Lay out cross-frames automatically</label>
-      <div class="fields">
+    const c = cfg(), base = (doc.mode === 'concentric' ? 'concentric' : doc.mode === 'alignment' ? 'alignment' : 'xy') + '.crossframes', auto = c.auto !== false;
+    const head = `<div class="fields">${fSel('Layout', base + '.auto', [['true', 'Automatic: equal panels or a list of spacings'], ['false', 'Custom: listed bay by bay']])}</div>`;
+    const common = `<label class="c"><input type="checkbox" data-k="${base}.atSupports" data-t="bool"${c.atSupports !== false ? ' checked' : ''}> Cross-frames on the support lines</label>
+      <div class="fields">${fNum('Unbraced length limit', 'ft', base + '.maxLb', '0 for no check')}</div>
+      <p class="hint">${(c.remove || []).length ? `${c.remove.length} removed (${esc(c.remove.join(', '))}). <button data-act="restore">Bring all back</button>` : 'Click a cross-frame in the plan to remove it.'}</p>`;
+    if (auto) {
+      const old = (c.add || []).length ? `<p class="hint">${c.add.length} cross-frame${c.add.length > 1 ? 's' : ''} added to this layout by an earlier version are kept. <button data-act="cfadd2custom">Move all to a custom layout</button> <button data-act="cfaddclear">Drop them</button></p>` : '';
+      return grp('Cross-frames', head + `<div class="fields">
         ${fNum('Largest spacing', 'ft', base + '.spacing', 'Each span is split into equal panels no longer than this')}
         ${fSel('Orientation', base + '.orient', [['auto', 'By skew (AASHTO 6.7.4.2)'], ['normal', 'Normal to girders'], ['skew', 'Parallel to skew']])}
         ${fNum('Clear distance from bearings', 'ft', base + '.clear')}
-        ${fNum('Unbraced length limit', 'ft', base + '.maxLb', '0 for no check')}
       </div><div class="fields one">${fList('Panels per span', '', base + '.panels', 'Optional, one per span, e.g. 8, 11, 8; blank uses the spacing')}</div>
       <h3>Or by a list of spacings</h3>
       <div class="fields">${fTxt('Along girder', base + '.atRef.girder', 'G1', 'gids')}</div>
       <div class="fields one">${fList('Spacings from its first bearing', 'ft', base + '.atRef.spacing', 'As in MDX BR input: 10, 20, 25, … Lines are normal to that girder across all girders and replace the equal panels; leave blank to use the panels.')}</div>
-      <label class="c"><input type="checkbox" data-k="${base}.atSupports" data-t="bool"${c.atSupports !== false ? ' checked' : ''}> Cross-frames on the support lines</label>
-      <p class="hint">${(c.remove || []).length ? `${c.remove.length} removed (${esc(c.remove.join(', '))}). <button data-act="restore">Bring all back</button>` : 'Click a cross-frame in the plan to remove it.'}</p>
-      <h3>Added cross-frames</h3><p class="hint">By girder and distance along it from its start, ft.</p>
-      <table class="mini"><thead><tr><th>Girder</th><th>at ft</th><th>Girder</th><th>at ft</th><th></th></tr></thead><tbody>${adds}</tbody></table>
-      <div class="toolbar"><button data-act="add" data-arr="${base}.add" data-tpl="xadd">Add cross-frame</button></div>`, true);
+      ${common}${old}`, true);
+    }
+    // custom: bay by bay, positions on both girders
+    const bays = c.custom || [], brg = id => { const g = F && F.girders ? F.girders.find(x => x.id === id) : null; return g && g.brg.length ? g.brg[0].u : null; };
+    const firsts = F && F.order ? F.order.map(id => brg(id) != null ? `${esc(id)} ${fx(brg(id), 2)}` : '').filter(Boolean).join(', ') : '';
+    const bayHtml = bays.map((b, i) => {
+      const p = `${base}.custom.${i}`, rel = !!b.rel;
+      const rows = (b.rows || []).map((r, j) => `<tr>
+        <td><input class="n" data-k="${p}.rows.${j}.a" data-t="num" value="${esc(r.a)}" aria-label="On ${esc(b.gA)}"></td>
+        <td><input class="n" data-k="${p}.rows.${j}.b" data-t="num" value="${esc(r.b == null ? '' : r.b)}" placeholder="same" aria-label="On ${esc(b.gB)}"></td>
+        ${rel ? `<td><input class="n" data-k="${p}.rows.${j}.n" data-t="num" value="${esc(r.n == null ? '' : r.n)}" placeholder="1" aria-label="Times"></td>` : ''}
+        <td><button data-act="del" data-arr="${p}.rows" data-i="${j}" aria-label="Remove row">×</button></td></tr>`).join('');
+      return `<div class="cfbay">
+        <div class="fields three">${fTxt('Girder', p + '.gA', 'G1', 'gids')}${fTxt('to girder', p + '.gB', 'G2', 'gids')}
+          ${fSel('Measured', p + '.rel', [['false', 'From start'], ['true', 'As spacings']])}</div>
+        <table class="mini"><thead><tr><th>On ${esc(b.gA || 'A')}, ft</th><th>On ${esc(b.gB || 'B')}, ft</th>${rel ? '<th>Times</th>' : ''}<th></th></tr></thead><tbody>${rows}</tbody></table>
+        <div class="toolbar"><button data-act="add" data-arr="${p}.rows" data-tpl="${rel ? 'cfrel' : 'cfabs'}">Add row</button><button data-act="del" data-arr="${base}.custom" data-i="${i}">Remove bay</button></div>
+      </div>`;
+    }).join('');
+    return grp('Cross-frames', head + `<p class="hint">Each bay lists its cross-frames by where they meet its two girders, in ft along each girder from its start${firsts ? ' (first bearings: ' + firsts + ')' : ''}. Measured <b>as spacings</b>, the first row is the distance from the start and each later row the spacing from the cross-frame before, repeated as many times as given. A blank second column takes the first, so a skewed line keeps its offset.</p>
+      ${bayHtml || '<p class="hint">No bays yet.</p>'}
+      <div class="toolbar"><button data-act="add" data-arr="${base}.custom" data-tpl="cfbay">Add bay</button><button data-act="cffill">Fill from the automatic layout</button></div>
+      ${common}`, true);
   }
 
   // ---------- rail: dead-load analysis input ----------
   const fChk = (lbl, path) => `<label class="c"><input type="checkbox" data-k="${path}" data-t="bool"${getP(doc, path) ? ' checked' : ''}> ${lbl}</label>`;
   function railAnalysis() {
     const A = doc.analysis, b = 'analysis';
+    const idsOf = t => String(t.girders || '').split(/[\s,;]+/).filter(Boolean), named = new Set((A.sections || []).flatMap(idsOf));
+    const blankAt = (A.sections || []).findIndex(t => !idsOf(t).length), rest = F && F.order ? F.order.filter(id => !named.has(id)) : [];
     const secs = (A.sections || []).map((t, k) => {
       const rows = (t.rows || []).map((r, i) => `<tr>${['L', 'D', 'tw', 'bt', 'tt', 'bb', 'tb'].map(q => `<td><input class="n" data-k="${b}.sections.${k}.rows.${i}.${q}" data-t="num" value="${esc(r[q])}" aria-label="${q}"${q === 'L' && i === t.rows.length - 1 ? ' placeholder="to end" ' : ''}></td>`).join('')}
         <td><button data-act="del" data-arr="${b}.sections.${k}.rows" data-i="${i}" aria-label="Remove row">×</button></td></tr>`).join('');
-      return `<div class="row"><div class="fields">${fTxt('Girders', `${b}.sections.${k}.girders`, 'all others')}${fTxt('Lengths measured on', `${b}.sections.${k}.on`, 'first girder named', 'gids')}</div>
+      const ids = String(t.girders || '').split(/[\s,;]+/).filter(Boolean), cov = ids.length ? ids : (blankAt === k ? rest : []);
+      const covTxt = !F || !F.order ? '' : cov.length ? 'Serves ' + cov.join(', ') + (ids.length ? '' : ' (every girder no other table names)') + '.' : ids.length ? '' : 'Serves no girder: another table already takes the girders left unnamed. Name its girders.';
+      return `<div class="row"><div class="fields">${fTxt('Applies to girders', `${b}.sections.${k}.girders`, 'blank: every girder not named elsewhere')}${fTxt('Lengths measured on', `${b}.sections.${k}.on`, 'first girder it serves', 'gids')}</div>
+        ${covTxt ? `<p class="hint" style="margin:2px 0 4px">${esc(covTxt)}</p>` : ''}
         <div class="tbl-wrap" style="max-height:none"><table class="mini sec"><colgroup><col style="width:17%"><col><col><col><col><col><col><col style="width:30px"></colgroup>
         <thead><tr><th>Length ft</th><th>Web D</th><th>tw</th><th>Top b</th><th>t</th><th>Bot b</th><th>t</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
         <div class="toolbar"><button data-act="add" data-arr="${b}.sections.${k}.rows" data-tpl="secrow">Add plate row</button><button data-act="del" data-arr="${b}.sections" data-i="${k}">Remove table</button></div></div>`;
@@ -7087,7 +7371,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     const truss = A.crossframe.model !== 'beam';
     const types = [['X', 'X with chords'], ['K', 'K (V to bottom chord)'], ['Kinv', 'Inverted K (to top chord)'], ['W', 'W (two V\'s)']];
     return `<h2 class="railh">Dead-load analysis</h2>`
-      + grp('Girder sections', `<p class="hint">Plates by length along the girder from its start, in inches; the last row runs to the end. A table can serve several girders (blank = every girder not named elsewhere); its lengths are then scaled to each girder's length, as on a concentric curve.</p>${secs}
+      + grp('Girder sections', `<p class="hint">Plates by length along the girder from its start, in inches; the last row runs to the end. A table can serve several girders: list them (G1, G4), or leave it blank for every girder no other table names. Its lengths are entered along one girder and scaled to each girder's length, as on a concentric curve. A new table starts as a copy of the last.</p>${secs}
         <div class="toolbar"><button data-act="add" data-arr="${b}.sections" data-tpl="sectable">Add section table</button></div>`, true)
       + grp('Deck', `<div class="fields">${fNum('Structural thickness', 'in', b + '.deck.ts')}${fNum('Integral wearing surface', 'in', b + '.deck.wear', 'Weight only')}
         ${fNum('Haunch', 'in', b + '.deck.haunch', 'Top of web to bottom of deck')}${fNum('Haunch width', 'in', b + '.deck.hw', 'For its weight')}
@@ -7131,7 +7415,11 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
         ${fChk('Illinois Tollway IL-120 design truck with HL-93 (Structure Design Manual 5.11)', b + '.ll.il120')}
         <p class="hint">IL-120: 12, 24, 24, 20, 20, 20 k at 10, 4, 22, 4, 4 ft, 6 ft gauge, run like the design truck with the lane load, IM and the 90% pair; the HL-93 truck and tandem still apply and the larger effect governs. Deflection includes it; fatigue does not.</p>
         <div class="fields">${fNum('Roadway edge, left', 'ft', b + '.ll.curbL', 'In from the deck edge; blank: the DW edge')}${fNum('Roadway edge, right', 'ft', b + '.ll.curbR', 'For a raised sidewalk or median vehicles cannot cross')}</div>
-        <p class="hint">The roadway follows the deck from station to station, so lanes narrow with a tapered or flared deck. A shared-use path behind a separation barrier is normally left in the roadway (all girders designed for HL-93), with the barrier as DC2.</p>`, false)
+        <p class="hint">The roadway follows the deck from station to station, so lanes narrow with a tapered or flared deck. A shared-use path behind a separation barrier is normally left in the roadway (all girders designed for HL-93), with the barrier as DC2.</p>
+        <h3>Pedestrian load (3.6.1.6)</h3>
+        <div class="fields">${fNum('Sidewalk, left', 'ft', b + '.ll.pedL', 'Width out from the left roadway edge')}${fNum('Sidewalk, right', 'ft', b + '.ll.pedR', 'Width out from the right roadway edge')}
+        ${fNum('Pedestrian load', 'psf', b + '.ll.pedQ', 'Blank: 75')}</div>
+        <p class="hint">On sidewalks wider than 2 ft, at the same time as the vehicles: placed on the parts of the influence surface that add to each effect, without dynamic load allowance, and counted as one more loaded lane for the multiple presence factor (3.6.1.1.2). It is part of LL+I in every combination; fatigue and deflection are vehicles only. Set each roadway edge above to the curb line so the sidewalk sits outside it, and add the sidewalk's weight as DC2.</p>`, false)
       + grp('Girder checks', `<p class="hint">AASHTO LRFD 10th edition, by the Steel Line Girder check engine at every tenth point, with the grid's forces: the dead-load stages, LL+I, the fatigue truck and flange lateral bending from warping.</p>
         <div class="fields">${fNum('Flange Fy', 'ksi', b + '.checks.Fyf')}${fNum('Web Fy', 'ksi', b + '.checks.Fyw')}
         ${fNum('Stiffener spacing', 'in', b + '.checks.do', 'Blank: unstiffened web')}${fNum('Connection plate width', 'in', b + '.checks.plateW', 'For lateral bending at its weld toe')}
@@ -7175,8 +7463,15 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     sxy: arr => ({ id: 'Support ' + (arr.length + 1), a: [100, 30], b: [100, -30], kind: 'pier' }),
     dxy: arr => ({ id: 'D' + (arr.length + 1), a: [50, 30], b: [50, -30] }),
     xadd: () => { const o = F ? F.order : ['G1', 'G2']; return { gA: o[0], uA: 10, gB: o[1], uB: 10 }; },
+    // custom cross-frames: a new row repeats the last spacing, or steps on by the last interval; a new bay is the next
+    // pair of girders with the last bay's rows
+    cfrel: arr => Object.assign({}, arr[arr.length - 1] || { a: 20, b: '', n: 1 }),
+    cfabs: arr => { const l = arr[arr.length - 1], q = arr[arr.length - 2]; if (!l) return { a: 20, b: '' }; const d = q ? (+l.a - +q.a) || 20 : 20, e = q && l.b !== '' && q.b !== '' && l.b != null && q.b != null ? (+l.b - +q.b) || d : d;
+      return { a: +(+l.a + d).toFixed(4), b: l.b === '' || l.b == null ? '' : +(+l.b + e).toFixed(4) }; },
+    cfbay: arr => { const o = F ? F.order : ['G1', 'G2'], l = arr[arr.length - 1], k = l ? o.indexOf(l.gB) : 0, gA = o[Math.min(k, o.length - 2)] || o[0], gB = o[Math.min(k + 1, o.length - 1)] || o[1];
+      return { gA, gB, rel: l ? !!l.rel : true, rows: l ? JSON.parse(JSON.stringify(l.rows || [])) : [{ a: 20, b: '', n: 1 }] }; },
     secrow: arr => Object.assign({}, arr[arr.length - 1] || { D: 60, tw: 0.5625, bt: 16, tt: 1, bb: 18, tb: 1.25 }, { L: '' }),
-    sectable: () => ({ girders: '', on: '', rows: [{ L: '', D: 60, tw: 0.5625, bt: 16, tt: 1, bb: 18, tb: 1.25 }] }),
+    sectable: arr => { const l = arr[arr.length - 1]; return l ? { girders: '', on: '', rows: JSON.parse(JSON.stringify(l.rows || [])) } : { girders: '', on: '', rows: [{ L: '', D: 60, tw: 0.5625, bt: 16, tt: 1, bb: 18, tb: 1.25 }] }; },
     dc2: () => ({ name: 'Item', w: 0.1, to: 'equal', at: '' }),
   };
   let tmr = 0;
@@ -7194,7 +7489,12 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     }
     t.setAttribute('aria-invalid', String(bad));
     if (bad) return;
+    if (t.tagName === 'SELECT' && /crossframes\.(auto|custom\.\d+\.rel)$/.test(k)) v = v === 'true';
+    // switching a bay between positions and spacings keeps its cross-frames where they are
+    if (/crossframes\.custom\.\d+\.rel$/.test(k)) { const bay = getP(doc, k.replace(/\.rel$/, '')); if (bay && !!bay.rel !== v) bay.rows = v ? relRows(bay.rows || []) : absRows(bay.rows || []); }
     setP(doc, k, v);
+    if (/crossframes\.auto$/.test(k)) { const c = cfg(); if (!v && !(c.custom || []).length) { c.custom = autoCustom(true); c.add = []; } c.remove = []; renderRail(); }
+    if (/crossframes\.custom\.\d+\.rel$/.test(k)) renderRail();
     if (/^xfCheck\./.test(k)) { save(); xfDes(); return; }
     if ((t.tagName === 'SELECT' && (/crossframe\.model$/.test(k) || /crossframe\.(end\.)?(top|bot|diag)\.shape$/.test(k))) || /crossframe\.(end\.)?(top|bot|diag)\.double$/.test(k)) renderRail();
     if (t.tagName === 'SELECT' && /elements\.\d+\.type$/.test(k)) { const el = getP(doc, k.replace(/\.type$/, '')); if (v === 'arc' && !(el.R > 0)) { el.R = 1000; el.turn = el.turn || 'L'; } renderRail(); }
@@ -7209,6 +7509,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     } else if (t.dataset.dxflayer) { dxfMap[t.dataset.dxflayer] = t.value; }
     else if (t.id === 'dxfUnits') { dxfScale = +t.value; }
     else if (t.id === 'dxfTol') { dxfTol = +t.value > 0 ? +t.value : 0.05; }
+    else if (/sections\.\d+\.girders$/.test(t.dataset.k || '')) renderRail(); // which girders each table serves
     else if (t.dataset.t === 'bool' || t.tagName === 'SELECT') { /* handled on input */ }
   });
   $('#rail').addEventListener('click', e => {
@@ -7217,6 +7518,9 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     if (act === 'add') { const arr = getP(doc, b.dataset.arr) || []; arr.push(TPL[b.dataset.tpl](arr)); setP(doc, b.dataset.arr, arr); renderRail(); save(); run(); }
     else if (act === 'del') { const arr = getP(doc, b.dataset.arr); arr.splice(+b.dataset.i, 1); renderRail(); save(); run(); }
     else if (act === 'restore') { cfg().remove = []; renderRail(); save(); run(); }
+    else if (act === 'cffill') { const c = cfg(); c.custom = autoCustom(); c.remove = []; renderRail(); save(); run(); }
+    else if (act === 'cfadd2custom') { const c = cfg(); c.custom = autoCustom(true); c.auto = false; c.add = []; c.remove = []; renderRail(); save(); run(); }
+    else if (act === 'cfaddclear') { cfg().add = []; renderRail(); save(); run(); }
     else if (act === 'dxfbuild') buildFromDXF();
     else if (act === 'sampledxf') sampleDXF();
     else if (act === 'dxfout') { if (F && !F.fatal) download('framing.dxf', G.toDXF(F, { units: 'in' }), 'application/dxf'); }
@@ -7239,10 +7543,10 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
       const x = { ext: m.ext != null ? m.ext : 0, girders: m.girders.map(g => ({ id: g.id, pts: g.pts.map(p => [+p[0].toFixed(4), +p[1].toFixed(4)]), startOn: g.startOn || '', endOn: g.endOn || '', trim: !!g.trim })),
         supports: m.supports.map(q => ({ id: q.id, a: q.a.map(v => +v.toFixed(4)), b: q.b.map(v => +v.toFixed(4)), kind: q.kind })),
         diaphragms: m.diaphragms.map(q => ({ id: q.id, a: q.a.map(v => +v.toFixed(4)), b: q.b.map(v => +v.toFixed(4)) })),
-        crossframes: CF({ auto: !m.crossframes.add.length, add: m.crossframes.add }), origin: m.origin };
+        crossframes: CF(m.crossframes.add.length ? { auto: false, custom: G.addToCustom(m.crossframes.add), add: [] } : {}), origin: m.origin };
       doc.xy = x; doc.mode = 'xy'; save(); renderRail(); run();
       const n = m.crossframes.add.length;
-      note(`Imported ${x.girders.length} girders, ${x.supports.length} support lines, ${x.diaphragms.length} diaphragms and ${n} cross-frames from ${dxf.name}. ${n ? 'Automatic layout is off so the drawn cross-frames are kept; turn it on to lay them out instead.' : 'No cross-frame layer was mapped, so cross-frames are laid out automatically.'} Coordinates start at the lower left of the girders (drawing point ${fx(m.origin[0], 2)}, ${fx(m.origin[1], 2)} ft).`);
+      note(`Imported ${x.girders.length} girders, ${x.supports.length} support lines, ${x.diaphragms.length} diaphragms and ${n} cross-frames from ${dxf.name}. ${n ? 'The layout is custom so the drawn cross-frames are kept; switch it to automatic to lay them out instead.' : 'No cross-frame layer was mapped, so cross-frames are laid out automatically.'} Coordinates start at the lower left of the girders (drawing point ${fx(m.origin[0], 2)}, ${fx(m.origin[1], 2)} ft).`);
     } catch (err) { msg(['The framing could not be built from the drawing: ' + err.message], []); }
   }
   function sampleDXF() {
@@ -7279,6 +7583,8 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     // datalist of girder ids may have changed
     const gl = document.getElementById('gids'); if (gl) gl.innerHTML = F.order.map(i => `<option value="${esc(i)}">`).join('');
     drawPlan(); tables(); scheduleAnalysis();
+    // the rail's notes that need the framing (which girders each section table serves) fill in once it first builds
+    if (!railSawF && F && !F.fatal) { railSawF = true; renderRail(); }
   }
 
   // ---------- cross-frame elevation: one intermediate frame and one on a support line, to scale ----------
@@ -7413,11 +7719,74 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
       g.brg.forEach(b => { const p = pr(g.P.at(b.u)); h += `<circle cx="${p[0]}" cy="${p[1]}" r="3.2" fill="var(--surface)" stroke="var(--support)" stroke-width="1.6"/>`; });
       if (showL) { const p = pr(g.P.at(0)), t = g.P.tan(0), q = pr([g.P.at(0)[0] - t[0], g.P.at(0)[1] - t[1]]); const dx = q[0] - p[0], dy = q[1] - p[1], n = Math.hypot(dx, dy) || 1; h += `<text x="${p[0] + dx / n * 16}" y="${p[1] + dy / n * 16 + 4}" font-size="12" font-weight="600" text-anchor="middle" fill="var(--ink)" font-family="var(--f-display)">${esc(g.id)}</text>`; }
     });
+    if ($('#showDim') && $('#showDim').checked) h += planDims();
     // north arrow and scale bar
     const sb = niceLen(120 / view.s), sx = 14, sy = H - 16;
     h += `<g font-size="10" fill="var(--muted)" font-family="var(--f-mono)"><line x1="${sx}" y1="${sy}" x2="${sx + sb * view.s}" y2="${sy}" stroke="var(--muted)" stroke-width="2"/><text x="${sx}" y="${sy - 5}">${sb} ft</text>
       <path d="M${W - 56} 30 l5 -14 l5 14 z" fill="var(--muted)"/><text x="${W - 51}" y="42" text-anchor="middle">N</text></g>`;
     svg.innerHTML = h;
+  }
+  // dimensions, along the two fascia girders only (on the outside): cross-frame spacings, then span lengths between bearings,
+  // with each support's skew; and the girder spacings, normal to the girders, at each end support
+  function planDims() {
+    const ord = F.order.map(id => F.girders.find(g => g.id === id)); if (ord.length < 2) return '';
+    const fi = v => { const t = Math.round(Math.abs(v) * 12 * 8) / 8, f = Math.floor(t / 12 + 1e-9), i = t - 12 * f, w = Math.floor(i + 1e-9), fr = Math.round((i - w) * 8); const fs = fr ? ' ' + (fr % 4 === 0 ? (fr / 4) + '/2' : fr % 2 === 0 ? (fr / 2) + '/4' : fr + '/8') : ''; return `${f}′-${w}${fs}″`; };
+    const col = 'var(--muted)', T = (x, y, ang, s, anchor) => `<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" font-size="10" fill="var(--ink)" font-family="var(--f-mono)" text-anchor="${anchor || 'middle'}" transform="rotate(${ang.toFixed(1)} ${x.toFixed(1)} ${y.toFixed(1)})" paint-order="stroke" stroke="var(--surface)" stroke-width="3">${s}</text>`;
+    const up = a => (a > 90 ? a - 180 : a < -90 ? a + 180 : a);
+    // one dimension between screen points a, b on a line offset by vector o (px), text above it
+    const dim = (a, b, o, txt, ext) => {
+      const A = [a[0] + o[0], a[1] + o[1]], B = [b[0] + o[0], b[1] + o[1]], L = Math.hypot(B[0] - A[0], B[1] - A[1]); if (L < 2) return '';
+      const ux = (B[0] - A[0]) / L, uy = (B[1] - A[1]) / L, on = Math.hypot(o[0], o[1]) || 1, nx = o[0] / on, ny = o[1] / on, tick = (P) => `<line x1="${(P[0] - 3.5 * (ux + nx)).toFixed(1)}" y1="${(P[1] - 3.5 * (uy + ny)).toFixed(1)}" x2="${(P[0] + 3.5 * (ux + nx)).toFixed(1)}" y2="${(P[1] + 3.5 * (uy + ny)).toFixed(1)}" stroke="${col}" stroke-width="1"/>`;
+      let s = `<line x1="${A[0].toFixed(1)}" y1="${A[1].toFixed(1)}" x2="${B[0].toFixed(1)}" y2="${B[1].toFixed(1)}" stroke="${col}" stroke-width=".8"/>` + tick(A) + tick(B);
+      if (ext) s += [[a, A], [b, B]].map(([p, q]) => `<line x1="${(p[0] + nx * 3).toFixed(1)}" y1="${(p[1] + ny * 3).toFixed(1)}" x2="${(q[0] + nx * 3).toFixed(1)}" y2="${(q[1] + ny * 3).toFixed(1)}" stroke="${col}" stroke-width=".5" opacity=".7"/>`).join('');
+      if (L > txt.length * 6.2 + 6) { const m = [(A[0] + B[0]) / 2 + nx * 4, (A[1] + B[1]) / 2 + ny * 4 + (ny > 0 ? 7 : 0)], ang = up(Math.atan2(uy, ux) * 180 / Math.PI); s += T(m[0], m[1], ang, txt); }
+      return s;
+    };
+    let h = '';
+    // outward normal (screen) of a fascia girder at u: away from its neighbor
+    const outN = (g, u, nb) => { const w = g.P.at(u), t = g.P.tan(u), p = pr(w), f = pr([w[0] + t[0], w[1] + t[1]]);
+      let nx = -(f[1] - p[1]), ny = f[0] - p[0]; const n = Math.hypot(nx, ny) || 1; nx /= n; ny /= n;
+      const c = pr(nb.P.at(Math.min(nb.L, Math.max(0, u)))); if ((c[0] - p[0]) * nx + (c[1] - p[1]) * ny > 0) { nx = -nx; ny = -ny; } return [nx, ny]; };
+    // a dimension along girder g from u0 to u1, off px outside it: a straight line on a straight girder, an offset curve on a curved one
+    const dimAlong = (g, nb, u0, u1, off, txt) => {
+      const n0 = outN(g, u0, nb), n1 = outN(g, u1, nb), a = pr(g.P.at(u0)), b = pr(g.P.at(u1));
+      const sag = Math.hypot((a[0] + b[0]) / 2 - pr(g.P.at((u0 + u1) / 2))[0], (a[1] + b[1]) / 2 - pr(g.P.at((u0 + u1) / 2))[1]);
+      if (sag < 1.5) { const nm = outN(g, (u0 + u1) / 2, nb); return dim(a, b, [nm[0] * off, nm[1] * off], txt, true); }
+      const N = Math.min(60, Math.max(4, Math.ceil(sag))), P = [];
+      for (let i = 0; i <= N; i++) { const u = u0 + (u1 - u0) * i / N, n = outN(g, u, nb), p = pr(g.P.at(u)); P.push([p[0] + n[0] * off, p[1] + n[1] * off]); }
+      const tick = (Q, n) => { const t = [-n[1], n[0]]; return `<line x1="${(Q[0] - 3.5 * (t[0] + n[0])).toFixed(1)}" y1="${(Q[1] - 3.5 * (t[1] + n[1])).toFixed(1)}" x2="${(Q[0] + 3.5 * (t[0] + n[0])).toFixed(1)}" y2="${(Q[1] + 3.5 * (t[1] + n[1])).toFixed(1)}" stroke="${col}" stroke-width="1"/>`; };
+      let s = `<polyline points="${P.map(q => q[0].toFixed(1) + ',' + q[1].toFixed(1)).join(' ')}" fill="none" stroke="${col}" stroke-width=".8"/>` + tick(P[0], n0) + tick(P[N], n1)
+        + [[a, P[0], n0], [b, P[N], n1]].map(([p, q, n]) => `<line x1="${(p[0] + n[0] * 3).toFixed(1)}" y1="${(p[1] + n[1] * 3).toFixed(1)}" x2="${q[0].toFixed(1)}" y2="${q[1].toFixed(1)}" stroke="${col}" stroke-width=".5" opacity=".7"/>`).join('');
+      let len = 0; for (let i = 1; i <= N; i++) len += Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]);
+      if (len > txt.length * 6.2 + 6) { const um = (u0 + u1) / 2, nm = outN(g, um, nb), pm = pr(g.P.at(um)), q0 = P[Math.floor(N / 2)], q1 = P[Math.ceil(N / 2) === Math.floor(N / 2) ? Math.min(N, Math.floor(N / 2) + 1) : Math.ceil(N / 2)];
+        const ang = up(Math.atan2(q1[1] - q0[1], q1[0] - q0[0]) * 180 / Math.PI), m = [pm[0] + nm[0] * (off + 4), pm[1] + nm[1] * (off + 4) + (nm[1] > 0 ? 7 : 0)]; s += T(m[0], m[1], ang, txt); }
+      return s;
+    };
+    [[ord[0], ord[1]], [ord[ord.length - 1], ord[ord.length - 2]]].forEach(([g, nb]) => {
+      const us = new Set(g.brg.map(b => +b.u.toFixed(4)));
+      F.crossframes.forEach(x => { if (x.gA === g.id) us.add(+x.uA.toFixed(4)); if (x.gB === g.id) us.add(+x.uB.toFixed(4)); });
+      const pts = [...us].sort((a, b) => a - b);
+      // cross-frame spacings (first chain) and spans between bearings (second chain), following the girder on a curve
+      pts.slice(1).forEach((u, k) => { h += dimAlong(g, nb, pts[k], u, 26, fi(u - pts[k])); });
+      g.brg.slice(1).forEach((b, k) => { const a = g.brg[k]; h += dimAlong(g, nb, a.u, b.u, 48, 'Span ' + (k + 1) + ': ' + fi(b.u - a.u)); });
+      // skew at each bearing of the fascia girder, outside the dimensions
+      g.brg.forEach(b => { const n = outN(g, b.u, nb), p = pr(g.P.at(b.u)), sk = +b.skew || 0;
+        h += `<text x="${(p[0] + n[0] * 64).toFixed(1)}" y="${(p[1] + n[1] * 64 + 3).toFixed(1)}" font-size="10" text-anchor="middle" fill="var(--support)" font-family="var(--f-mono)" paint-order="stroke" stroke="var(--surface)" stroke-width="3">${Math.abs(sk) < 0.005 ? 'square' : 'skew ' + (+Math.abs(sk).toFixed(2)) + '°'}</text>`; });
+    });
+    // girder spacing at the end supports: normal to each girder from its bearing to the next girder, set out past the ends
+    const g0 = ord.find(g => g.brg.length), ends = g0 ? [g0.brg[0].support, g0.brg[g0.brg.length - 1].support] : [];
+    ends.forEach((sid, e) => {
+      ord.slice(0, -1).forEach((g, k) => {
+        const b = g.brg.find(x => x.support === sid); if (!b) return;
+        // the foot of the normal on the next girder's tangent at its own bearing there (it may fall just off that girder's end)
+        const nb = ord[k + 1], bn = nb.brg.find(x => x.support === sid) || nb.brg[0]; if (!bn) return;
+        const t = g.P.tan(b.u), p0 = g.P.at(b.u), pB = nb.P.at(bn.u), tB = nb.P.tan(bn.u), s0 = (p0[0] - pB[0]) * tB[0] + (p0[1] - pB[1]) * tB[1];
+        const p1 = [pB[0] + tB[0] * s0, pB[1] + tB[1] * s0], dist = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
+        const a = pr(p0), c = pr(p1), s = e === 0 ? -1 : 1, tt = pr([p0[0] + t[0] * s, p0[1] + t[1] * s]), ox = tt[0] - a[0], oy = tt[1] - a[1], on = Math.hypot(ox, oy) || 1;
+        h += dim(a, c, [ox / on * (e === 0 ? 50 : 30), oy / on * (e === 0 ? 50 : 30)], fi(dist), true); // past the girder names at the start
+      });
+    });
+    return h;
   }
   const niceLen = v => { const p = Math.pow(10, Math.floor(Math.log10(v))); const m = v / p; return (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * p; };
 
@@ -7454,7 +7823,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     if (t.dataset.x) {
       const x = F.crossframes.find(q => q.id === t.dataset.x) || F.removed.find(q => q.id === t.dataset.x); if (!x) return;
       const off = !F.crossframes.includes(x);
-      h = `<b>${esc(x.id)}</b> ${x.tag === 'support' ? '(support line ' + esc(x.support || '') + ')' : x.tag === 'added' ? '(added)' : ''}${off ? ' <span style="color:var(--bad)">removed</span>' : ''}<br>${esc(x.gA)} at ${fx(x.uA)} ft to ${esc(x.gB)} at ${fx(x.uB)} ft<br>Length ${fx(x.L)} ft · angle ${fx(x.angA, 1)}° / ${fx(x.angB, 1)}°<br><span style="color:var(--muted)">Click to ${off ? 'bring it back' : 'remove it'}</span>`;
+      h = `<b>${esc(x.id)}</b> ${x.tag === 'support' ? '(support line ' + esc(x.support || '') + ')' : x.tag === 'added' ? '(added)' : x.tag === 'custom' ? '(custom)' : ''}${off ? ' <span style="color:var(--bad)">removed</span>' : ''}<br>${esc(x.gA)} at ${fx(x.uA)} ft to ${esc(x.gB)} at ${fx(x.uB)} ft<br>Length ${fx(x.L)} ft · angle ${fx(x.angA, 1)}° / ${fx(x.angB, 1)}°<br><span style="color:var(--muted)">Click to ${off ? 'bring it back' : 'remove it'}</span>`;
     } else if (t.dataset.g) {
       const g = F.girders.find(q => q.id === t.dataset.g);
       h = `<b>${esc(g.id)}</b> · ${fx(g.L)} ft<br>Spans ${g.spans.map(s => fx(s.L)).join(' · ')} ft<br>Largest unbraced length ${fx(g.LbMax)} ft`;
@@ -7493,7 +7862,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
         return `<tr><td class="l">${b[0].bay}</td><td class="l">${esc(key)}</td><td>${b.length}</td><td>${b.filter(x => x.tag === 'support').length}</td><td>${fx(Math.min(...L))} – ${fx(Math.max(...L))}</td><td>${fx(Math.min(...A), 1)} – ${fx(Math.max(...A), 1)}</td></tr>`; }).join('') + '</tbody>';
     $('#sTbl').innerHTML = `<thead><tr><th class="l">Girder</th><th class="l">Support</th><th>At ft</th><th>Skew °</th></tr></thead><tbody>`
       + gs.flatMap(g => g.brg.map(b => `<tr><td class="l">${esc(g.id)}</td><td class="l">${esc(b.support)}</td><td>${fx(b.u)}</td><td>${fx(b.skew, 2)}</td></tr>`)).join('') + '</tbody>';
-    const rows = F.crossframes.map(x => ({ id: x.id, bay: x.bay, kind: x.tag === 'support' ? 'support' : x.tag === 'added' ? 'added' : 'intermediate', gA: x.gA, uA: x.uA, gB: x.gB, uB: x.uB, L: x.L, aA: x.angA, aB: x.angB }))
+    const rows = F.crossframes.map(x => ({ id: x.id, bay: x.bay, kind: x.tag === 'support' ? 'support' : x.tag === 'added' ? 'added' : x.tag === 'custom' ? 'custom' : 'intermediate', gA: x.gA, uA: x.uA, gB: x.gB, uB: x.uB, L: x.L, aA: x.angA, aB: x.angB }))
       .concat(F.members.map(m => ({ id: m.id, bay: '', kind: 'diaphragm', gA: m.gA, uA: m.uA, gB: m.gB, uB: m.uB, L: Math.hypot(m.pB[0] - m.pA[0], m.pB[1] - m.pA[1]), aA: NaN, aB: NaN })));
     tables.rows = rows;
     $('#xTbl').innerHTML = `<thead><tr><th class="l">Name</th><th class="l">Bay</th><th class="l">Type</th><th class="l">Girder A</th><th>at ft</th><th class="l">Girder B</th><th>at ft</th><th>Length ft</th><th>Angle A °</th><th>Angle B °</th></tr></thead><tbody>`
@@ -7732,7 +8101,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     const w = doc.analysis.ll || {}, fL = +w.fL || 1, fR = +w.fR || 1;
     const wheels = [{ fL: 1, fR: 1 }]; if (Math.abs(fL - 1) > 1e-6 || Math.abs(fR - 1) > 1e-6) wheels.push({ fL, fR });
     const cv = v => (v === '' || v == null || !isFinite(+v) ? null : +v);
-    return { wheels, curbs: { L: cv(w.curbL), R: cv(w.curbR) }, il120: !!w.il120 };
+    return { wheels, curbs: { L: cv(w.curbL), R: cv(w.curbR) }, il120: !!w.il120, ped: { L: cv(w.pedL), R: cv(w.pedR), q: cv(w.pedQ) != null ? cv(w.pedQ) / 1000 : 0.075 } };
   }
   function makeWorker() {
     try {
@@ -7749,7 +8118,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     const finish = (L, err) => {
       b.disabled = false; prog.hidden = true;
       if (err) { LL = null; $('#llMsgs').innerHTML = `<div class="msg err" role="alert"><b>The live-load analysis could not run</b><span>${esc(err)}</span></div>`; $('#llStatus').textContent = ''; showLL(); return; }
-      LL = L; llKey = key; $('#llStatus').textContent = `${L.NL} design lane${L.NL > 1 ? 's' : ''} on ${L.varies ? fx(L.wMin, 1) + '–' : ''}${fx(L.W, 1)} ft · ${L.out.length} responses · ${(Math.round(performance.now() - t0) / 1000).toFixed(1)} s`; showLL();
+      LL = L; llKey = key; $('#llStatus').textContent = `${L.NL} design lane${L.NL > 1 ? 's' : ''} on ${L.varies ? fx(L.wMin, 1) + '–' : ''}${fx(L.W, 1)} ft${L.ped ? ` · PL ${fx(L.ped.q * 1000, 0)} psf on ${[L.ped.L > 2 ? fx(L.ped.L, 1) + ' ft left' : '', L.ped.R > 2 ? fx(L.ped.R, 1) + ' ft right' : ''].filter(Boolean).join(' and ')}` : ''} · ${L.out.length} responses · ${(Math.round(performance.now() - t0) / 1000).toFixed(1)} s`; showLL();
     };
     if (!llWorker) llWorker = makeWorker();
     const A = clone(doc.analysis);
@@ -7881,7 +8250,29 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
   };
   const ckCls = r => (r > 1 + 1e-9 ? ' class="neg"' : '');
   const ckWorst = (cs, f) => cs.filter(c => f(c.lim) && isFinite(c.ratio)).reduce((a, c) => (!a || c.ratio > a.ratio ? c : a), null);
+  // girder elevation: plates, bearings, cross-frames and the shear stud zones (Steel Line Girder's LGElev), for the girder
+  // chosen; it needs the girder checks (their section properties and fatigue shears)
+  let gelSel = null, railSawF = false;
+  function studCfg() { const q = doc.studs || {}; return { d: +q.d > 0 ? +q.d : 0.875, n: +q.n > 0 ? Math.round(+q.n) : 3, pmax: +q.pmax > 0 ? +q.pmax : 24 }; }
+  function drawGel() {
+    const box = $('#gelSvg'), out = $('#gelOut'), sel = $('#gelG'); if (!box) return;
+    const cfg = studCfg(); $('#studD').value = String(cfg.d); $('#studN').value = cfg.n; $('#studP').value = cfg.pmax;
+    const ok = CK && ckKey === llInputKey() && window.LGElev;
+    if (!ok) { sel.innerHTML = ''; box.innerHTML = '<p class="hint">Run the girder checks to draw each girder\u2019s elevation with its plates and shear stud spacing.</p>'; out.innerHTML = ''; return; }
+    const gs = CK.girders.filter(g => g.r && g.model); if (!gs.length) { box.innerHTML = ''; out.innerHTML = ''; return; }
+    if (!gelSel || !gs.some(g => g.gid === gelSel)) gelSel = gs[0].gid;
+    sel.innerHTML = gs.map(g => `<option${g.gid === gelSel ? ' selected' : ''}>${esc(g.gid)}</option>`).join('');
+    const g = gs.find(q => q.gid === gelSel), G0 = F.girders.find(q => q.id === g.gid);
+    let st = null; try { st = LGElev.studs(g.model, g.r, Object.assign({ R: G0 ? G0.spans.map(s => (isFinite(s.R) && s.R ? s.R : null)) : null }, cfg)); } catch (e) { st = null; }
+    const W = Math.max(640, Math.min(1400, (box.clientWidth || 900)));
+    box.innerHTML = LGElev.svg(g.model, g.r, { width: W, studs: st }) + `<p class="hint" style="margin:4px 0 0">${esc(g.gid)} from its first bearing${G0 && G0.brg.length && G0.brg[0].u > 0.005 ? ' (' + fx(G0.brg[0].u, 2) + ' ft from its start, where the section lengths are measured)' : ''}; flange thickness drawn ×4.</p>`;
+    out.innerHTML = st && st.zones.length ? `<p class="hint" style="margin:8px 0 4px">Pitch from fatigue (6.10.10.1.2) and strength (6.10.10.4, with the radial component P L/R on a curve), whichever is closer, rounded down to a 3 in. step (a quarter inch near 6d) and grouped into zones no shorter than a fifth of the span; at least 6d, at most the pitch above (AASHTO allows 48 in.). ${esc(st.notes.join(' '))} Radial fatigue shear on curved or skewed girders (6.10.10.1.2-4, -5) is not included.</p><div class="tbl-wrap">${LGElev.zoneTable(st)}</div>
+      <div class="tbl-wrap"><table class="res"><thead><tr><th class="l">Strength region</th><th>From, ft</th><th>To, ft</th><th>P, kip</th><th>n required</th><th>n provided</th></tr></thead><tbody>${st.regions.map(r => `<tr><td class="l">Span ${r.span}${r.interior ? ', to the pier' : ''}</td><td>${fx(r.x0, 2)}</td><td>${fx(r.x1, 2)}</td><td>${fx(r.P, 0)}</td><td>${fx(r.nReq, 1)}</td><td${r.ok ? '' : ' class="neg"'}>${fx(r.nProv, 0)}</td></tr>`).join('')}</tbody></table></div>` : '';
+  }
+  $('#gelG') && $('#gelG').addEventListener('change', e => { gelSel = e.target.value; drawGel(); });
+  ['#studD', '#studN', '#studP'].forEach(id => { const el = $(id); if (el) el.addEventListener('change', () => { doc.studs = { d: +$('#studD').value, n: +$('#studN').value, pmax: +$('#studP').value }; save(); drawGel(); }); });
   function showCk() {
+    drawGel();
     if (CK && ckKey !== llInputKey()) $('#ckStatus').textContent = 'Inputs changed: run the checks again.';
     if (!CK) { ['#ckSum', '#ckDet', '#ckProp'].forEach(s => { $(s).innerHTML = ''; }); $('#ckNote').textContent = 'Run the live load, then the checks. Each girder is checked as a Steel Line Girder model whose forces come from the grid.'; return; }
     const head = `<thead><tr><th class="l">Girder</th>${CKC.map(c => `<th>${c[0]}</th>`).join('')}<th>LL deflection</th><th>Proportions</th><th class="l">Governs</th></tr></thead>`;

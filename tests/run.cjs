@@ -65,6 +65,17 @@ guard('Steel Line Girder', () => {
       is(`line girder input file (${ex}): distribution factors written only when the app's are constant`, vary ? !d.LANEM : Math.abs(d.LANEM[0] - r.pois[0].DFm) < 1e-4, true);
       is(`line girder input file (${ex}): spans`, d.SPN.join(), m.spans.join());
     }
+    // shear studs (6.10.10, LGElev): NSBA example 2, 2 × 90 ft; strength regions from the plates and deck by hand
+    { const m = structuredClone(SC.LG_EXAMPLES.nsba2), r = S.run(structuredClone(m)), st = SC.LGElev.studs(m, r, { d: 0.875, n: 3, pmax: 24 });
+      near('studs: Qr = 0.85 × min(0.5 Asc √(f′c Ec), Asc Fu), kip', st.Qr, 0.85 * Math.min(0.5 * 0.6013 * Math.sqrt(4 * 29000 / 8), 0.6013 * 60), 0.01);
+      near('studs: end region P = Pp = min(0.85 f′c b ts, steel yield), kip', st.regions[0].P, Math.min(0.85 * 4 * 102 * 8, 42 * 0.5 * 50 + 14 * 0.75 * 50 + 16 * 1.25 * 50), 1e-6, 'min(2774, 2575)');
+      near('studs: to the pier P = Pp + Pn, Pn = min(steel, 0.45 f′c b ts), kip', st.regions[1].P, 2575 + Math.min(42 * 0.5 * 50 + 14 * 1.125 * 50 + 16 * 1.25 * 50, 0.45 * 4 * 102 * 8), 1e-6, '2575 + 1469');
+      { const p = r.pois.find(q => q.x > 5 && q.x < 15), P = r.secTable.find(t => t.id === p.secs[0]).P, Ad = P.sn.A - P.s.A, yd = (P.sn.yb * P.sn.A - P.s.yb * P.s.A) / Ad, Q = Ad * (yd - P.sn.yb), dV = Math.max(...p.FV.map(v => v[0] - v[1]));
+        const pf = 3 * st.Zr * P.sn.I / (st.gamma * dV * Q), z = st.zones.find(q => p.x >= q.x0 && p.x <= q.x1);
+        is('studs: the zone pitch there is within the fatigue pitch n Zr I / (γ ΔV Q)', z.p <= pf + 1e-9, true); }
+      is('studs: every strength region has enough studs; pitch within 6d and the maximum', st.regions.every(q => q.ok) && st.zones.every(z => z.p >= 6 * 0.875 - 1e-9 && z.p <= 24), true);
+      is('studs: zones cover the girder end to end', Math.abs(st.zones[0].x0) < 1e-9 && Math.abs(st.zones[st.zones.length - 1].x1 - 180) < 1e-6 && st.zones.every((z, i) => !i || Math.abs(z.x0 - st.zones[i - 1].x1) < 1e-9), true);
+      is('studs: the elevation draws plates and stud zones', /PL 14×3\/4/.test(SC.LGElev.svg(m, r, { width: 800, studs: st })) && /3 @/.test(SC.LGElev.svg(m, r, { width: 800, studs: st })), true); }
     { const m = structuredClone(SC.LG_EXAMPLES.nsba2), r = S.run(structuredClone(m)), d = keys(SC.MDXWrite.write(m, r, {}).text);
       is('line girder input file (overrides): LANEM and LANEV are the app\'s', [d.LANEM[0], d.LANEV[0]].join(), [m.df.overrideM, m.df.overrideV].join()); }
     { const m = structuredClone(SC.LG_EXAMPLES.b7u2); Object.assign(m.loads, { dc1: 0.1, deckAuto: true, haunchAuto: true, wc: 145 }); m.deck.haunch = 2; m.deck.btrib = 110;
@@ -281,12 +292,27 @@ guard('Steel 2D Grillage solver', () => {
   near('grid: moment at 0.375 L, kip-ft', G.at(r2, 'G1', 37.5).M, 1406.25, 0.01, '9wL^2/128');
   // curved girder, R = 300 ft, 150 ft arc, w = 0 and twist = 0 at both ends, 2 k/ft (St. Venant): midspan moment and end torque
   // from an independent flexibility solution on the circle: 5775.3 kip-ft and 961.6 kip-ft
-  const Fc = G.build({ mode: 'concentric', concentric: { R: 305, turn: 'L', nG: 2, spacing: 10, spans: [150 * 305 / 300], skews: [0, 0], ext: 0, crossframes: { auto: false } } });
+  const Fc = G.build({ mode: 'concentric', concentric: { R: 305, turn: 'L', nG: 2, spacing: 10, spans: [150 * 305 / 300], skews: [0, 0], ext: 0, crossframes: { auto: false, atSupports: false } } });
   const rc = G.solve(G.model(Fc, { props: () => sec, brace: { I: 1, J: 1, e: 0 }, warping: false, h: 1, twistAtBearings: true }), 'nc', { line: () => 2 });
   near('grid: curved girder midspan moment, kip-ft', G.at(rc, 'G1', 75).M, 5775.3, 2, 'flexibility solution 5775.3');
   near('grid: curved girder end torque, kip-ft', Math.abs(G.at(rc, 'G1', 0.01).T), 961.6, 1.5, 'flexibility solution 961.6');
+  // custom cross-frame layout: bays with positions on both girders, or spacings from the last; support lines in either layout
+  { const cc = (cf) => G.build({ mode: 'concentric', concentric: { R: 0, nG: 3, spacing: 8, spans: [100], skews: [10, 10], ext: 1, crossframes: cf } }).crossframes;
+    const ab = cc({ auto: false, custom: [{ gA: 'G1', gB: 'G2', rel: false, rows: [{ a: 26, b: 24.59 }, { a: 49, b: '' }] }] });
+    is('custom cross-frames: positions on both girders; a blank second takes the first', ab.filter(x => x.tag === 'custom').map(x => x.uA + '/' + +x.uB.toFixed(2)).join(' '), '26/24.59 49/49');
+    is('custom cross-frames: support-line frames come with the custom layout', ab.filter(x => x.tag === 'support').length, 4);
+    const rl = cc({ auto: false, custom: [{ gA: 'G2', gB: 'G3', rel: true, rows: [{ a: 26, b: 24.59, n: 1 }, { a: 23, b: '', n: 3 }] }] }).filter(x => x.tag === 'custom');
+    is('custom cross-frames: spacing from the last, repeated; the skew offset carries along', rl.map(x => x.uA + '/' + +x.uB.toFixed(2)).join(' '), '26/24.59 49/47.59 72/70.59 95/93.59');
+    const old = cc({ auto: false, add: [{ gA: 'G1', uA: 30, gB: 'G2', uB: 30 }, { gA: 'G1', uA: 1, gB: 'G2', uB: 1 }] });
+    is('custom cross-frames: an earlier added list is read as custom; one on a bearing stands for the support frame', old.filter(x => x.gA === 'G1').map(x => x.tag + '@' + x.uA.toFixed(0)).join(' '), 'custom@1 custom@30 support@' + old.find(x => x.tag === 'support' && x.gA === 'G1' && x.uA > 50).uA.toFixed(0));
+    is('custom cross-frames: off the girder is left out with a warning', (() => { const w = []; const F2 = G.build({ mode: 'concentric', concentric: { R: 0, nG: 2, spacing: 8, spans: [100], skews: [0, 0], ext: 1, crossframes: { auto: false, custom: [{ gA: 'G1', gB: 'G2', rows: [{ a: 150 }] }] } } }); return F2.crossframes.filter(x => x.tag === 'custom').length === 0 && F2.warnings.some(t => /off the girders/.test(t)); })(), true); }
+  // section tables: a blank table serves every girder no other table names, wherever it sits in the list
+  { const F3 = G.build({ mode: 'concentric', concentric: { R: 0, nG: 3, spacing: 8, spans: [100], skews: [0, 0], ext: 0, crossframes: {} } });
+    const row = D => [{ L: '', D, tw: 0.5, bt: 16, tt: 1, bb: 16, tb: 1 }];
+    const A3 = { sections: [{ girders: '', rows: row(60) }, { girders: 'G2', rows: row(48) }] }, S3 = G.analyze(F3, A3).S;
+    is('section tables: blank serves the girders no table names, even listed first', ['G1', 'G2', 'G3'].map(g => S3.rowAt(g, 50).D).join(' '), '60 48 60'); }
   // warping torsion: fork-supported girder, 50 kip-ft torque at midspan: twist T/(2GJ)[L/2 - tanh(pL/2)/p], bimoment T tanh(pL/2)/(2p)
-  const Fw = G.build({ mode: 'concentric', concentric: { R: 0, nG: 2, spacing: 10, spans: [100], skews: [0, 0], ext: 0, crossframes: { auto: false } } });
+  const Fw = G.build({ mode: 'concentric', concentric: { R: 0, nG: 2, spacing: 10, spans: [100], skews: [0, 0], ext: 0, crossframes: { auto: false, atSupports: false } } });
   const mw = G.model(Fw, { props: () => sec, brace: { I: 1, J: 1, e: 0 }, warping: true, h: 5, twistAtBearings: true });
   const nd = mw.nodeAt('G1', 50), rw = G.solve(mw, 't', { moments: [{ node: nd, Mx: 50 }] });
   const GJ = 11200 * 144 * sec.J / 20736, ECw = 29000 * 144 * sec.Cw / 2985984, pp = Math.sqrt(GJ / ECw);
@@ -477,6 +503,14 @@ guard('Steel 2D Grillage flared roadway', () => {
     const dA = gS.ds * 0.1, ar = cells.length * dA, sb = cells.reduce((q, c) => q + c[0], 0) / cells.length, tb = cells.reduce((q, c) => q + c[1], 0) / cells.length;
     near('60° skew deck: loaded area, ft²', ar, 36 * 120, 0.01 * 36 * 120, '36 ft x 120 ft');
     near('60° skew deck: product of inertia, ft⁴', Math.abs(cells.reduce((q, c) => q + (c[0] - sb) * (c[1] - tb) * dA, 0)), 120 * Math.tan(Math.PI / 3) * 36 ** 3 / 12, 0.03 * 808106, 'L tan60° W³/12'); }
+  // pedestrian load (3.6.1.6): the sidewalk area times q comes back as reactions; PL adds to LL+I but not to fatigue
+  { const inf = G.llInfluence(R), gP = G.llDeckGrid(R, 2, { L: 8, R: 1 }), ped = { L: 6, R: 0, q: 0.075 };
+    let tot = 0; inf.resps.forEach((r, i) => { if (r.kind === 'R') { const q = G.llPedestrian(inf.IF[i], gP, ped); tot += q.pos - q.neg; } }); // adverse parts both ways: their difference is the whole
+    near('pedestrian load: reactions add up to q × sidewalk area, kip', tot, 0.075 * 6 * 100, 0.02 * 45, '0.075 ksf × 6 ft × 100 ft');
+    is('pedestrian load: 2 ft or narrower carries none', G.llPedestrian(inf.IF[0], gP, { L: 2, R: 0, q: 0.075 }).pos, 0);
+    const Lp = G.liveLoad(R, { ds: 2, curbs: { L: 8, R: 1 }, ped }), m1 = r => r.kind === 'M' && r.g === 'G1' && r.pt === 5;
+    is('pedestrian load: G1 midspan LL+I rises, fatigue unchanged', Lp.out.find(m1).max > Lc.out.find(m1).max && Math.abs(Lp.out.find(m1).fatMax - Lc.out.find(m1).fatMax) < 1e-9, true);
+    is('pedestrian load: no envelope drops', Lc.out.every((r, k) => Lp.out[k].max >= r.max - 1e-9 && Lp.out[k].min <= r.min + 1e-9), true); }
   // Illinois Tollway IL-120 truck: on a 100 ft span it raises the midspan moments; fatigue stays the HL-93 fatigue truck
   const Li = G.liveLoad(R, { ds: 2, il120: true }), m2 = r => r.kind === 'M' && r.g === 'G2' && r.pt === 5;
   const a0 = L.out.find(m2), a1 = Li.out.find(m2);
