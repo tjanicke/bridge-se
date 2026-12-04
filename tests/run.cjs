@@ -597,6 +597,13 @@ guard('Steel 2D Grillage live load', () => {
     const wb = new TextDecoder().decode(b), i = wb.indexOf('<sheets>');
     is('CSiBridge workbook: joint coordinates sheet present', wb.slice(i, wb.indexOf('</sheets>')).includes('name="Joint Coordinates"'), true);
   } catch (err) { is('CSiBridge workbook', err.message, 'no error'); } })();
+  // elevation drawings: the page's SVG read back into primitives, and DXF coordinates through the drawing's map
+  if (globalThis.__book) { const G = globalThis.__book.G, P = G.svgPrims('<svg viewBox="0 0 200 100"><rect class="xe-g" x="10" y="20" width="30" height="5"/><line x1="10" y1="90" x2="110" y2="90" stroke="var(--ink)"/><text class="xe-t" transform="translate(50,40) rotate(-90)" text-anchor="middle">A &amp; B</text><path d="M60 80l-6 10h12z" fill="#000"/></svg>');
+    is('elevation drawings: SVG read into primitives (rect, line, text, path)', P.prims.map(q => q.t).join(','), 'poly,line,text,poly');
+    is('elevation drawings: text keeps its transform and entities', [P.prims[2].p.join(','), P.prims[2].rot, P.prims[2].s].join('|'), '50,40|-90|A & B');
+    const dx = G.primsDXF([{ P, map: { ox: 10, oy: 90, k: 2 }, layer: () => 'L' }], 'in').split('\n'), i = dx.indexOf('LINE');
+    is('elevation drawings: DXF line in drawing units (px = ox + x k, py = oy - y k)', [dx[i + 4], dx[i + 6], dx[i + 10], dx[i + 12]].map(Number).join(','), '0,0,50,0');
+    is('elevation drawings: the path closes as a polygon', P.prims[3].close && P.prims[3].pts.length === 3, true); }
   if (globalThis.__book) await (async () => { try {
     const { G, ctx } = globalThis.__book, txt = u => Buffer.from(u).toString('latin1');
     const sm = txt(await G.calcBook(Object.assign({}, ctx, { mode: 'summary' }))), fb = txt(await G.calcBook(Object.assign({}, ctx, { mode: 'full' })));

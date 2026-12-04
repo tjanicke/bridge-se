@@ -6783,6 +6783,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
       ['Lack of fit (EL)', R.fit ? R.fit + ', ±4% band on the forcing' : 'not included'],
       ['Live load', !LL ? 'not run' : (LL.ped ? 'pedestrian bridge (Guide Spec): 90 psf over the deck' + (LL.ped.W > 0 ? ' or the H' + (LL.ped.W / 2) + ' maintenance vehicle' : ', no vehicle') + ', no fatigue truck, deflection span / 360' : 'HL-93, ' + LL.NL + ' design lane' + (LL.NL === 1 ? '' : 's') + ' on a ' + fx(LL.W, 1) + ' ft roadway' + (LL.varies ? ' (narrowest ' + fx(LL.wMin, 1) + ' ft)' : '')) + ', influence surfaces' + (LL.permit ? '; permit trucks (' + LL.permit.vehicles.map(v => v.name).join(', ') + ', ' + (LL.permit.single ? 'crossing alone' : 'with traffic') + ') under Strength II at ' + fx(LL.permit.gDesign, 2) : '')]];
     Fl.kv(kvs, { cols: 1, kw: 130 });
+    if (ctx.figs) elevFigures(Fl, ctx.figs, W);
 
     // ---- controlling worksheets
     Fl.h2('Controlling checks');
@@ -6884,6 +6885,97 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     if (full) { Fl.h3('Input record'); Fl.para('Input ID ' + inputId + ' (a hash of the input JSON saved from the page). Reload that file to reproduce this book.', { size: 8, color: Fl.pal.mute }); }
     return Fl.finish();
   }
+  // the cross-frame elevations side by side, then each girder's elevation, from the page's drawings
+  function elevFigures(Fl, figs, PW) {
+    const xs = (figs.xf || []).map(f => Object.assign({ P: svgPrims(f.svg) }, f)), gs = (figs.girders || []).map(f => Object.assign({ P: svgPrims(f.svg) }, f));
+    const head = (d, x, y, f) => { d.text(x, y + 7, f.title, { font: 'B', size: 7.4, color: Fl.pal.ink }); if (f.sub) d.text(x + PW.textWidth(f.title, 'B', 7.4) + 6, y + 7, f.sub, { size: 6.8, color: Fl.pal.mute }); };
+    if (xs.length) {
+      Fl.need(Math.max(...xs.map(f => f.P.h * Math.min(1, (Fl.W - 14 * (xs.length - 1)) / xs.length / f.P.w))) + 40); Fl.h3('Cross-frame elevations');
+      const gap = 14, cw = (Fl.W - gap * (xs.length - 1)) / xs.length, sc = xs.map(f => Math.min(1, cw / f.P.w)), H = Math.max(...xs.map((f, i) => f.P.h * sc[i])) + 12;
+      Fl.box(H + 4, (d, bx, by) => xs.forEach((f, i) => { const x = bx + i * (cw + gap); head(d, x, by, f); primsPDF(d, f.P, x, by + 12, sc[i], PW); }));
+      Fl.para('To scale: girders at their sections at the frame, tops level; dots are the work points, dashed lines the members\u2019 work lines, the band each member\u2019s connected leg or flange in the frame\u2019s plane and the heavy edge what stands out of it.', { size: 6.8, color: Fl.pal.mute });
+    }
+    if (gs.length) {
+      Fl.need(gs[0].P.h * Fl.W / gs[0].P.w + 40); Fl.h3('Girder elevations');
+      gs.forEach(f => { const s = Fl.W / f.P.w; Fl.box(f.P.h * s + 14, (d, bx, by) => { head(d, bx, by, f); primsPDF(d, f.P, bx, by + 12, s, PW); }); });
+      Fl.para('Each girder from its first bearing, lengths to scale; web depth to scale with the flange thickness drawn \u00d74. Plates (width \u00d7 thickness, in.), section changes from the first bearing, cross-frames and shear stud zones (studs per row @ pitch).', { size: 6.8, color: Fl.pal.mute });
+    }
+  }
+  // ---------- drawings out of the page's own SVG: the elevations as PDF figures and as DXF ----------
+  // svgPrims reads the SVG that the page draws (rect, line, polygon, polyline, circle, path of M/L/H/V/Z, text with
+  // translate/rotate transforms) into primitives in its pixel space with resolved colors; primsPDF draws them into a box,
+  // primsDXF writes them as R12 entities in drawing units through each sheet's map (px = ox + x k, py = oy - y k)
+  const PAL = { surface: '#ffffff', sunk: '#e3e8e5', ink: '#17201d', muted: '#56655f', line: '#cdd6d2', accent: '#0b6e4f', bad: '#b42318', girder: '#17201d', support: '#2557a4', xf: '#0a7d57', diaph: '#a8870a' };
+  const XE = { // the cross-frame elevation's classes (the page's CSS)
+    'xe-g': { fill: 'var(--sunk)', stroke: 'var(--girder)', sw: 1 }, 'xe-m': { fill: 'var(--xf)', fo: 0.18, stroke: 'var(--xf)', sw: 1 }, 'xe-o': { stroke: 'var(--xf)', sw: 2.5 },
+    'xe-a': { stroke: 'var(--xf)', sw: 3 }, 'xe-w': { stroke: 'var(--ink)', sw: 1, dash: '5 3', op: 0.7 }, 'xe-wp': { fill: 'var(--accent)', stroke: 'var(--surface)', sw: 1.5 },
+    'xe-t': { fill: 'var(--ink)', fs: 11.5 }, 'xe-d': { stroke: 'var(--muted)', sw: 1 }, 'xe-dt': { fill: 'var(--muted)', fs: 11, mono: true } };
+  const colorOf = v => { if (!v || v === 'none' || v === 'transparent') return null; let s = String(v).trim();
+    for (let i = 0; i < 4 && /^var\(/.test(s); i++) { const m = /^var\(\s*--([\w-]+)\s*(?:,\s*(.*))?\)$/.exec(s); if (!m) break; if (PAL[m[1]]) { s = PAL[m[1]]; break; } s = (m[2] || '#000').trim(); }
+    const h = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(s); if (!h) return [0, 0, 0]; let x = h[1]; if (x.length === 3) x = x.split('').map(c => c + c).join('');
+    return [0, 2, 4].map(i => parseInt(x.slice(i, i + 2), 16) / 255); };
+  const unent = t => String(t).replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+  function svgPrims(svg) {
+    const vb = /viewBox="([^"]+)"/.exec(svg), [, , vw, vh] = vb ? vb[1].split(/[\s,]+/).map(Number) : [0, 0, 800, 200];
+    const fs0 = +((/font-size:\s*([\d.]+)px/.exec(svg) || [])[1] || 11), out = [];
+    const re = /<(rect|line|polygon|polyline|circle|text|path)\b([^>]*?)(\/>|>([\s\S]*?)<\/\1>)/g; let m;
+    while ((m = re.exec(svg))) {
+      const tag = m[1], at = {}; m[2].replace(/([\w:-]+)="([^"]*)"/g, (_, k, v) => { at[k] = v; return ''; });
+      const cl = XE[(at.class || '').split(/\s+/)[0]] || {}, n = k => +at[k] || 0;
+      const st = { fill: colorOf(at.fill != null ? at.fill : cl.fill), stroke: colorOf(at.stroke != null ? at.stroke : cl.stroke), sw: at['stroke-width'] != null ? +at['stroke-width'] : cl.sw != null ? cl.sw : 1,
+        dash: (at['stroke-dasharray'] || cl.dash || '').split(/[\s,]+/).filter(Boolean).map(Number), op: at.opacity != null ? +at.opacity : cl.op != null ? cl.op : 1, fo: at['fill-opacity'] != null ? +at['fill-opacity'] : cl.fo != null ? cl.fo : 1, cls: at.class || '' };
+      if (tag === 'rect') out.push(Object.assign({ t: 'poly', close: true, pts: [[n('x'), n('y')], [n('x') + n('width'), n('y')], [n('x') + n('width'), n('y') + n('height')], [n('x'), n('y') + n('height')]], el: 'rect' }, st, { fill: at.fill != null || cl.fill ? st.fill : [0, 0, 0] }));
+      else if (tag === 'line') out.push(Object.assign({ t: 'line', a: [n('x1'), n('y1')], b: [n('x2'), n('y2')] }, st, { stroke: st.stroke || [0, 0, 0] }));
+      else if (tag === 'polygon' || tag === 'polyline') { const v = (at.points || '').trim().split(/[\s,]+/).map(Number), pts = []; for (let i = 0; i + 1 < v.length; i += 2) pts.push([v[i], v[i + 1]]); out.push(Object.assign({ t: 'poly', close: tag === 'polygon', pts }, st, tag === 'polyline' && at.fill == null ? { fill: null } : {})); }
+      else if (tag === 'circle') out.push(Object.assign({ t: 'circle', c: [n('cx'), n('cy')], r: n('r') }, st));
+      else if (tag === 'path') { const tk = (at.d || '').match(/[MLHVZmlhvz]|-?[\d.]+(?:e-?\d+)?/g) || [], pts = []; let c = 'M', x = 0, y = 0, i = 0;
+        while (i < tk.length) { if (/[A-Za-z]/.test(tk[i])) { c = tk[i++]; if (/z/i.test(c)) continue; }
+          const v = () => +tk[i++];
+          if (c === 'M' || c === 'L') { x = v(); y = v(); } else if (c === 'm' || c === 'l') { x += v(); y += v(); } else if (c === 'H') x = v(); else if (c === 'h') x += v(); else if (c === 'V') y = v(); else if (c === 'v') y += v(); else { i++; continue; }
+          pts.push([x, y]); }
+        out.push(Object.assign({ t: 'poly', close: /z/i.test(at.d || ''), pts }, st, { fill: at.fill != null ? st.fill : [0, 0, 0] })); }
+      else { // text: x, y, then the transform list applied to it
+        let M = [1, 0, 0, 1, 0, 0], ang = 0; const mul = (a, b) => [a[0] * b[0] + a[2] * b[1], a[1] * b[0] + a[3] * b[1], a[0] * b[2] + a[2] * b[3], a[1] * b[2] + a[3] * b[3], a[0] * b[4] + a[2] * b[5] + a[4], a[1] * b[4] + a[3] * b[5] + a[5]];
+        (at.transform || '').replace(/(translate|rotate)\(([^)]*)\)/g, (_, f, a) => { const v = a.split(/[\s,]+/).filter(Boolean).map(Number);
+          if (f === 'translate') M = mul(M, [1, 0, 0, 1, v[0] || 0, v[1] || 0]); else { const r = (v[0] || 0) * Math.PI / 180, c = Math.cos(r), s = Math.sin(r); const T = v.length > 2 ? [1, 0, 0, 1, v[1], v[2]] : null; if (T) M = mul(M, T); M = mul(M, [c, s, -s, c, 0, 0]); if (T) M = mul(M, [1, 0, 0, 1, -v[1], -v[2]]); ang += v[0] || 0; } return ''; });
+        const x = n('x'), y = n('y'), p = [M[0] * x + M[2] * y + M[4], M[1] * x + M[3] * y + M[5]];
+        out.push({ t: 'text', p, s: unent(m[4] || ''), anchor: at['text-anchor'] || 'start', fs: +at['font-size'] || cl.fs || fs0, bold: at['font-weight'] === '600' || at['font-weight'] === 'bold', rot: ang, fill: colorOf(at.fill != null ? at.fill : cl.fill || 'var(--ink)'), cls: at.class || '' });
+      }
+    }
+    return { w: vw, h: vh, prims: out };
+  }
+  // into a PDF box: s = points per svg px; fills drawn faded by their opacity over white (PDF here has no transparency)
+  function primsPDF(d, P, bx, by, s, PW) {
+    const fade = (c, a) => (c ? c.map(v => 1 - (1 - v) * a) : null), X = p => [bx + p[0] * s, by + p[1] * s];
+    P.prims.forEach(q => {
+      if (q.t === 'line') { const a = X(q.a), b = X(q.b); d.line(a[0], a[1], b[0], b[1], { w: Math.max(0.2, q.sw * s), color: fade(q.stroke, q.op), dash: q.dash.length ? q.dash.map(v => v * s) : null }); }
+      else if (q.t === 'poly' && q.pts.length > 1) { const pts = q.pts.map(X), fill = q.fill ? fade(q.fill, q.fo * q.op) : null, stroke = q.stroke ? fade(q.stroke, q.op) : null;
+        if (fill && stroke) d.poly(pts, { fill, stroke, w: Math.max(0.2, q.sw * s), close: q.close }); else if (fill) d.poly(pts, { fill, close: true }); else if (stroke) d.poly(pts, { color: stroke, w: Math.max(0.2, q.sw * s), close: q.close, dash: q.dash.length ? q.dash.map(v => v * s) : null }); }
+      else if (q.t === 'circle') { const c = X(q.c); d.circle(c[0], c[1], q.r * s, { fill: q.fill || undefined, stroke: q.stroke || undefined, w: q.sw * s }); }
+      else if (q.t === 'text' && q.s) { const fs = q.fs * s, f = q.bold ? 'B' : 'R', w = PW.textWidth(q.s, f, fs), k = q.anchor === 'middle' ? 0.5 : q.anchor === 'end' ? 1 : 0, r = q.rot * Math.PI / 180, c = X(q.p);
+        d.text(c[0] - Math.cos(r) * w * k, c[1] - Math.sin(r) * w * k, q.s, { size: fs, font: f, color: q.fill || [0, 0, 0], rot: q.rot || 0 }); }
+    });
+  }
+  // DXF (R12): sheets [{ P (svgPrims), map: { ox, oy, k }, at: [x, y] drawing-unit offset, layer: q => name }], units 'in' or 'ft'
+  function primsDXF(sheets, units) {
+    const o = [], E = (c, v) => o.push(String(c), String(v)), f = v => (+v).toFixed(4);
+    E(0, 'SECTION'); E(2, 'HEADER'); E(9, '$ACADVER'); E(1, 'AC1009'); E(9, '$INSUNITS'); E(70, units === 'ft' ? 2 : 1); E(0, 'ENDSEC');
+    E(0, 'SECTION'); E(2, 'ENTITIES');
+    sheets.forEach(sh => {
+      const { ox, oy, k } = sh.map, at = sh.at || [0, 0], U = p => [at[0] + (p[0] - ox) / k, at[1] + (oy - p[1]) / k];
+      sh.P.prims.forEach(q => { const L = sh.layer(q);
+        if (q.t === 'line') { const a = U(q.a), b = U(q.b); E(0, 'LINE'); E(8, L); E(10, f(a[0])); E(20, f(a[1])); E(30, 0); E(11, f(b[0])); E(21, f(b[1])); E(31, 0); }
+        else if (q.t === 'poly' && q.pts.length > 1) { E(0, 'POLYLINE'); E(8, L); E(66, 1); E(10, 0); E(20, 0); E(30, 0); E(70, q.close ? 1 : 0);
+          q.pts.forEach(p => { const u = U(p); E(0, 'VERTEX'); E(8, L); E(10, f(u[0])); E(20, f(u[1])); E(30, 0); }); E(0, 'SEQEND'); E(8, L); }
+        else if (q.t === 'circle') { const c = U(q.c); E(0, 'CIRCLE'); E(8, L); E(10, f(c[0])); E(20, f(c[1])); E(30, 0); E(40, f(q.r / k)); }
+        else if (q.t === 'text' && q.s) { const p = U(q.p), j = q.anchor === 'middle' ? 1 : q.anchor === 'end' ? 2 : 0, s = q.s.replace(/[″]/g, '"').replace(/[′]/g, "'").replace(/×/g, 'x').replace(/²/g, '^2').replace(/[·•–—]/g, '-').replace(/°/g, '%%d').replace(/±/g, '%%p').replace(/[^\x20-\x7e]/g, '?');
+          E(0, 'TEXT'); E(8, L); E(10, f(p[0])); E(20, f(p[1])); E(30, 0); E(40, f(q.fs * 0.7 / k)); E(1, s); if (q.rot) E(50, f(-q.rot)); if (j) { E(72, j); E(11, f(p[0])); E(21, f(p[1])); E(31, 0); } }
+      });
+    });
+    E(0, 'ENDSEC'); E(0, 'EOF');
+    return o.join('\n') + '\n';
+  }
+  Object.assign(G, { svgPrims, primsPDF, primsDXF });
   G.calcBook = calcBook;
   // the method notes the book closes with
   G.CALC_NOTES = [
@@ -7686,7 +7778,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     else h += railDXF();
     if (doc.mode !== 'dxf') h += railCF();
     if (doc.mode !== 'dxf') h += railAnalysis();
-    h += grp('Export', `<div class="toolbar"><button data-act="dxfout">Framing as DXF</button><button data-act="jsonout">Framing as JSON</button></div><p class="hint">The DXF has girders, support lines, diaphragms and cross-frames on their own layers, in inches, so the framing can go back to CAD or be read in again here.</p>`, false);
+    h += grp('Export', `<div class="toolbar"><button data-act="dxfout">Framing as DXF</button><button data-act="xfdxf">Cross-frame elevations as DXF</button><button data-act="geldxf">Girder elevations as DXF</button><button data-act="jsonout">Framing as JSON</button></div><p class="hint">The framing DXF has girders, support lines, diaphragms and cross-frames on their own layers, in inches, so the framing can go back to CAD or be read in again here. The elevation DXFs are drawings only (they are not read back in): the cross-frames shown on the page to scale in inches, and each girder from its first bearing with lengths to scale and the depth drawn as on the page (needs the girder checks).</p><p class="status" id="dxfStatus"></p>`, false);
     // keep the groups that were open (and the page where it was) when the rail is drawn again after a change
     const rail = $('#rail'), was = [...rail.querySelectorAll('details.grp')], open = new Set(was.filter(d => d.open).map(d => d.querySelector('summary').textContent)), shut = new Set(was.filter(d => !d.open).map(d => d.querySelector('summary').textContent)), sy = window.scrollY;
     rail.innerHTML = h;
@@ -7767,6 +7859,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     else if (act === 'dxfbuild') buildFromDXF();
     else if (act === 'sampledxf') sampleDXF();
     else if (act === 'dxfout') { if (F && !F.fatal) download('framing.dxf', G.toDXF(F, { units: 'in' }), 'application/dxf'); }
+    else if (act === 'xfdxf' || act === 'geldxf') elevDXF(act === 'xfdxf');
     else if (act === 'jsonout') { if (F && !F.fatal) download('framing.json', JSON.stringify(framingJSON(F), null, 1), 'application/json'); }
   });
 
@@ -7897,16 +7990,49 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     o += dimV(X(-bf / 2) - 8, Y(zB), Y(zB - zb), +zb.toFixed(2) + '″', -1);
     if (e > 0) o += dimH(X(0), X(e), padT - 12, 'e ' + +e.toFixed(2) + '″');
     o += `<text class="xe-dt" x="${X(0)}" y="12" text-anchor="middle">${esc(c.gA)}</text><text class="xe-dt" x="${X(S)}" y="12" text-anchor="middle">${esc(c.gB)}</text>`;
-    return { svg: `<svg viewBox="0 0 ${Wp} ${Hp.toFixed(0)}" width="${Wp}" height="${Hp.toFixed(0)}" role="img" aria-label="${onSup ? 'Support' : 'Intermediate'} cross-frame elevation">${o}</svg>`, h, type };
+    // map: drawing inches from girder A's centerline and the deepest girder's bottom (px = ox + x k, py = oy - z k)
+    return { svg: `<svg viewBox="0 0 ${Wp} ${Hp.toFixed(0)}" width="${Wp}" height="${Hp.toFixed(0)}" role="img" aria-label="${onSup ? 'Support' : 'Intermediate'} cross-frame elevation">${o}</svg>`, h, type, map: { ox: padL + bf / 2 * sc, oy: padT + dMax * sc, k: sc } };
   }
   const TYPE_NM = { X: 'X', K: 'K (V)', Kinv: 'inverted K', W: 'W' };
+  // the frames drawn: the one selected on the plan (or one at mid-bridge) of the intermediate frames and of those on supports
+  function xfViews() {
+    const pick = sup => { const xs = F.crossframes.filter(c => (c.tag === 'support') === sup); if (!xs.length) return null; const s = sel && xs.find(c => c.id === sel); return s || xs[Math.floor(xs.length / 2)]; };
+    return [[pick(false), false, 'Intermediate'], [pick(true), true, 'On support lines']].filter(v => v[0]);
+  }
+  const xfCf = () => Object.assign({}, G.DEF_ANALYSIS ? G.DEF_ANALYSIS.crossframe : {}, (doc.analysis || {}).crossframe || {});
+  // the elevations as DXF, each drawing with its title above it: cross-frames side by side, girders one under the other
+  function elevDXF(xf) {
+    const st = $('#dxfStatus'), figs = xf ? xfFigs(520) : gelFigs(1000);
+    if (!figs.length) { if (st) st.textContent = xf ? 'No truss cross-frames to draw.' : 'Run the girder checks first: the girder elevations come from them.'; return; }
+    const LX = { 'xe-g': 'G2D-XF-GIRDER', 'xe-m': 'G2D-XF-MEMBER', 'xe-o': 'G2D-XF-MEMBER', 'xe-a': 'G2D-XF-MEMBER', 'xe-w': 'G2D-XF-WORKLINE', 'xe-wp': 'G2D-XF-WORKPOINT', 'xe-d': 'G2D-XF-DIM', 'xe-t': 'G2D-XF-TEXT', 'xe-dt': 'G2D-XF-DIM' };
+    const same = (c, h) => c && h && c.every((v, i) => Math.abs(v - h[i]) < 0.02), ACC = [0x0b / 255, 0x6e / 255, 0x4f / 255], SUNK = [0xe3 / 255, 0xe8 / 255, 0xe5 / 255];
+    const layer = xf ? q => (q.title ? 'G2D-XF-TEXT' : LX[q.cls.split(/\s+/)[0]] || 'G2D-XF') : q => (q.title || q.t === 'text' ? 'G2D-GEL-TEXT' : q.el === 'rect' ? (same(q.fill, SUNK) ? 'G2D-GEL-WEB' : 'G2D-GEL-FLANGE') : q.t === 'poly' ? 'G2D-GEL-BEARING'
+      : q.dash && q.dash.length ? 'G2D-GEL-SECTION-CHANGE' : same(q.stroke, ACC) ? 'G2D-GEL-STUDS' : 'G2D-GEL-CROSSFRAME');
+    let off = 0; const sheets = figs.map(f => { const P = G.svgPrims(f.svg), k = f.map.k, w = P.w / k, h = P.h / k;
+      P.prims.push({ t: 'text', p: [0, -10], s: f.title + (f.sub ? ' - ' + f.sub : ''), anchor: 'start', fs: 13, title: true });
+      const at = xf ? [off, 0] : [0, -off]; off += xf ? w + 24 : h * 1.25; return { P, map: f.map, at, layer }; });
+    download(xf ? 'cross-frame-elevations.dxf' : 'girder-elevations.dxf', G.primsDXF(sheets, 'in'), 'application/dxf');
+    if (st) st.textContent = (xf ? 'Cross-frame' : 'Girder') + ' elevations as DXF: ' + figs.length + ' drawing' + (figs.length > 1 ? 's' : '') + ', inches.';
+  }
+  // elevation drawings for the PDF and DXF: [{ title, sub, svg, map (drawing inches) }]
+  function xfFigs(W) {
+    const cf = xfCf(); if (!F || F.fatal || !F.crossframes || !F.crossframes.length || cf.model !== 'truss') return [];
+    return xfViews().map(([c, sup, t]) => { try { const r = xfElevSvg(c, cf, sup, W || 520); return { title: (sup ? 'Support' : 'Intermediate') + ' cross-frame ' + c.id, sub: (TYPE_NM[r.type] || r.type) + ' · ' + +r.h.toFixed(2) + '″ between work points', svg: r.svg, map: r.map }; } catch (e) { return null; } }).filter(Boolean);
+  }
+  function gelFigs(W) {
+    W = W || 1000; if (!(CK && ckKey === llInputKey() && window.LGElev)) return [];
+    const cfg = studCfg();
+    return CK.girders.filter(g => g.r && g.model).map(g => { let st = null; try { st = LGElev.studs(g.model, g.r, Object.assign(G.studRadial ? G.studRadial(F, XD, g.gid) : {}, cfg)); } catch (e) { st = null; }
+      const svg = LGElev.svg(g.model, g.r, { width: W, studs: st }), L = g.r.supX[g.r.supX.length - 1], H = +((/viewBox="0 0 [\d.]+ ([\d.]+)"/.exec(svg) || [])[1] || 0);
+      // horizontal to scale from the first bearing; vertically the drawing's own exaggeration at the same scale
+      return { title: 'Girder ' + g.gid, sub: st && st.zones.length ? 'shear studs ' + cfg.n + ' per row, ' + LGElev.frac(cfg.d) + ' in. diameter' : '', svg, map: { ox: 40, oy: H, k: (W - 60) / (L * 12) } }; });
+  }
   function drawXfElev() {
     const box = $('#xfElev'); if (!box) return;
     const cf = Object.assign({}, G.DEF_ANALYSIS ? G.DEF_ANALYSIS.crossframe : {}, (doc.analysis || {}).crossframe || {});
     if (!F || F.fatal || !F.crossframes || !F.crossframes.length) { box.innerHTML = '<p class="hint">No cross-frames to show.</p>'; return; }
     if (cf.model !== 'truss') { box.innerHTML = '<p class="hint">Cross-frames are modeled as equivalent beams; set the model to truss to see the members.</p>'; return; }
-    const pick = sup => { const xs = F.crossframes.filter(c => (c.tag === 'support') === sup); if (!xs.length) return null; const s = sel && xs.find(c => c.id === sel); return s || xs[Math.floor(xs.length / 2)]; };
-    const views = [[pick(false), false, 'Intermediate'], [pick(true), true, 'On support lines']].filter(v => v[0]);
+    const views = xfViews();
     const W = Math.max(280, Math.min(640, (box.clientWidth || 700) / (views.length > 1 && box.clientWidth > 760 ? 2 : 1) - 12));
     box.innerHTML = views.map(([c, sup, t]) => { try { const r = xfElevSvg(c, cf, sup, W); return `<figure class="xe"><figcaption><b>${t}</b> <span class="status">${esc(c.id)} · ${TYPE_NM[r.type] || r.type} · ${+r.h.toFixed(2)}″ between work points</span></figcaption>${r.svg}</figure>`; } catch (err) { return `<p class="hint">${t}: ${esc(err.message)}</p>`; } }).join('');
   }
@@ -8314,7 +8440,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     try {
       const meta = Object.assign({}, doc.report); document.querySelectorAll('#repCard [data-rep]').forEach(el => { meta[el.dataset.rep] = el.value.trim(); });
       const notes = G.CALC_NOTES.concat(AR.warns || []);
-      const bytes = await G.calcBook({ F, R: AR, LL: LLc, CK: CKc, XD: LLc ? XD : null, doc: clone(doc), meta, mode: b.dataset.mode, notes, appVersion: '', root: window });
+      const bytes = await G.calcBook({ F, R: AR, LL: LLc, CK: CKc, XD: LLc ? XD : null, doc: clone(doc), meta, mode: b.dataset.mode, notes, appVersion: '', root: window, figs: { xf: xfFigs(520), girders: CKc ? gelFigs(1000) : [] } });
       const base = (meta.structure || 'grillage').replace(/[^\w.-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60) || 'grillage';
       download(base + (b.dataset.mode === 'full' ? '_calc-book' : '_calc-summary') + '.pdf', bytes, 'application/pdf');
       st.textContent = 'PDF ready · ' + (bytes.length / 1024).toFixed(0) + ' KB' + (LLc ? '' : ' · live load not run') + (CKc ? '' : ' · girder checks not run');
