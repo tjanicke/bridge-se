@@ -291,7 +291,7 @@ h3 select{font:inherit;text-transform:none;letter-spacing:0;padding:2px 4px;widt
     </section>
     <section class="card" id="csiCard">
       <div class="card-h"><h2>Export to CSiBridge</h2><div class="toolbar"><button id="btnCsi" class="primary">CSiBridge models</button></div></div>
-      <p class="hint">Excel import files (CSiBridge v26) that build the same bridge from these inputs, for a 3D check: one zip with three models and a README. Run the dead-load analysis first.</p>
+      <p class="hint">Excel import files (CSiBridge v26) that build the same bridge from these inputs, for a 3D check: one zip with three models, a README and a companion map. Run the dead-load analysis first. With CSiBridge's results exported to Excel, the map gives a companion summary of the 3D check beside the grid on the <a href="/csi-companion/">CSiBridge Companion</a> page.</p>
       <ul class="hint" style="margin:6px 0 0;padding-left:20px">
         <li><b>Geometry and members:</b> the girders' layout, webs, flanges and plate changes as thin shells; the deck as shells tied to the webs; the cross-frames (intermediate and end types, work points and member areas times R) as pinned frame members; connection plates and bearing stiffeners; bearings, held vertically, with in-plane restraint that is statically determinate.</li>
         <li><b>Steel model</b> (no deck): DC1 steel and DC1 deck as the grid applies them, and EL, the locked-in fit forces, with SDLF or TDLF.</li>
@@ -7216,7 +7216,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
       CASES.push({ name: 'UNI_0.1KSF', joints: [], area: 0.1 });
     }
     const deckShells = SH.map((s, k) => (s.part === 'deck' ? k + 1 : 0)).filter(Boolean);
-    return { errs, warns, which, nMod, J, SH, FR, BODY, REST, CASES, shSec: [...shSec.entries()], deckShells, XF, BRG, xfA, ST, LVS: LVS.length, stiffened: stiffAt.size, deckE: 29000 / nMod };
+    return { errs, warns, which, nMod, J, SH, FR, BODY, REST, CASES, shSec: [...shSec.entries()], deckShells, XF, BRG, xfA, ST, LVS: LVS.length, stiffened: stiffAt.size, deckE: 29000 / nMod, GJ, DN, IDS, TOP };
   }
 
   // ---------- Excel import tables ----------
@@ -7337,6 +7337,77 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     }
     return { files: out, ...msgs };
   }
+  // ---------- companion map: what the CSiBridge Companion page needs to read CSiBridge's results by name, and the grid's own
+  // results for every CSiBridge case (dead-load stages as analyzed; the truck and uniform test cases solved here from the
+  // same joint loads, put on the grid by the lever rule along each station line) ----------
+  function companionMap(F, A, R, files, o) {
+    o = o || {};
+    const IDS = F.order, md = R.md, r4 = v => Math.round(v * 1e4) / 1e4, r3 = v => Math.round(v * 1e3) / 1e3;
+    const out = { kind: 'bridge-se-csi-companion-map', version: 1, app: 'Bridge SE Steel 2D Grillage', name: o.name || 'grillage', date: o.date || '', girders: IDS.slice(),
+      units: 'kip, ft (moments kip-ft, deflections in.)', models: [], frames: [], bearings: [], points: [], grid: {} };
+    const stageOf = { DC1_STEEL: 'steel', DC1_DECK: 'deck', DC2: 'dc2', DW: 'dw', EL_FIT: 'fit' };
+    // a point load at (g, u) shared by the two girder nodes around it
+    const nodeLoads = (g, u, P, acc) => { const L = md.gNodes.get(g); let i = 1; while (i < L.length - 1 && L[i].u < u) i++; const a = L[i - 1], b = L[i], w = Math.max(0, Math.min(1, (u - a.u) / ((b.u - a.u) || 1)));
+      if (1 - w > 1e-9) acc.push({ node: a, P: P * (1 - w) }); if (w > 1e-9) acc.push({ node: b, P: P * w }); };
+    files.forEach(f => {
+      const M = f.model, GJ = M.GJ, DN = M.DN, nG = IDS.length, J = id => M.J[id - 1];
+      const mod = { file: f.name, which: M.which, nMod: r4(M.nMod), cases: M.CASES.map(c => c.name), cuts: [], el: {} };
+      // which girder and where along it each loaded joint is, for the grid's version of a CSiBridge case
+      const where = new Map();
+      IDS.forEach(g => GJ[g].forEach((q, i) => { where.set(q.web[M.TOP], [{ g, u: q.u, f: 1 }]); }));
+      if (DN && DN.length) DN.forEach((row, i) => row.forEach(d => {
+        if (d.g) where.set(d.j, [{ g: d.g, u: GJ[d.g][i].u, f: 1 }]);
+        else if (d.bay != null) { const a = IDS[d.bay], b = IDS[d.bay + 1]; where.set(d.j, [{ g: a, u: GJ[a][i].u, f: 1 - d.r }, { g: b, u: GJ[b][i].u, f: d.r }]); }
+        else { const ex = d.side === 'L' ? [IDS[0], IDS[1]] : [IDS[nG - 1], IDS[nG - 2]], p = GJ[ex[0]][i].p, q = GJ[ex[1]][i].p, s = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
+          where.set(d.j, nG > 1 ? [{ g: ex[0], u: GJ[ex[0]][i].u, f: 1 + d.e / s }, { g: ex[1], u: GJ[ex[1]][i].u, f: -d.e / s }] : [{ g: ex[0], u: GJ[ex[0]][i].u, f: 1 }]); } }));
+      // members: CSiBridge frame name to the grid's frame and member (same order as the grid's truss)
+      if (!out.frames.length) M.XF.forEach(x => { const c = F.crossframes.find(q => q.id === x.cf); out.frames.push({ name: x.frame, cf: x.cf, member: x.member, idx: x.idx, gA: c.gA, gB: c.gB, support: c.tag === 'support', bay: IDS.indexOf(c.gA) < IDS.indexOf(c.gB) ? c.gA + '-' + c.gB : c.gB + '-' + c.gA }); });
+      if (!out.bearings.length) M.BRG.forEach(b => out.bearings.push({ joint: String(b.joint), g: b.g, support: b.support }));
+      // the EL_FIT joint force pair along each member (its force in CSiBridge is the member force plus this)
+      const elc = M.CASES.find(c => c.name === 'EL_FIT');
+      if (elc) R.md.bEls.filter(e => e.kind === 'xf' && e.lf).forEach(el => M.XF.filter(x => x.cf === el.id).forEach(x => { const fr = M.FR.find(q => q.id === x.frame); mod.el[x.frame] = r4(29000 * M.xfA[fr.sec] * el.lf.e[x.idx] / el.B.Tr.mem[x.idx].l); }));
+      // tenth points: the station line nearest each one; section cuts there (shell edges on the line, with the shells either
+      // side) and the web-base joint for deflection. The deck goes to the nearer girder (each bay split at mid-bay)
+      const pairs = new Map(); M.SH.forEach((sh, k) => { for (let e = 0; e < 4; e++) { const a = sh.j[e], b = sh.j[(e + 1) % 4], key = Math.min(a, b) + '|' + Math.max(a, b); if (!pairs.has(key)) pairs.set(key, []); pairs.get(key).push(k + 1); } });
+      const shellsOn = (a, b) => (pairs.get(Math.min(a, b) + '|' + Math.max(a, b)) || []).filter(k => M.SH[k - 1].part !== 'st');
+      const nn = M.which === 'steel' ? null : M.nMod;
+      IDS.forEach((g, gi) => {
+        const gd = F.girders.find(q => q.id === g), pts = G.tenthPoints(F, g);
+        pts.forEach((u, pi) => {
+          let si = 0; GJ[g].forEach((q, i) => { if (Math.abs(q.u - u) < Math.abs(GJ[g][si].u - u)) si = i; });
+          const q = GJ[g][si], t = gd.P.tan(q.u), segs = [], seg = (a, b, kind) => { const ar = shellsOn(a, b); if (ar.length) segs.push({ a: String(a), b: String(b), kind, areas: ar.map(String) }); };
+          for (let k = 0; k < M.TOP; k++) seg(q.web[k], q.web[k + 1], 'v');
+          seg(q.bfL, q.web[0], 'h'); seg(q.web[0], q.bfR, 'h'); seg(q.tfL, q.web[M.TOP], 'h'); seg(q.web[M.TOP], q.tfR, 'h');
+          if (DN && DN.length) { const row = DN[si]; for (let k = 0; k + 1 < row.length; k++) { const A0 = row[k], B0 = row[k + 1];
+            const pos = d => (d.g ? IDS.indexOf(d.g) : d.bay != null ? d.bay + d.r : d.side === 'L' ? -1 : nG), owner = IDS[Math.max(0, Math.min(nG - 1, Math.round((pos(A0) + pos(B0)) / 2)))];
+            if (owner === g) seg(A0.j, B0.j, 'h'); } }
+          // the girder's neutral axis for this model (from the bottom flange's mid-plane, the CSiBridge z origin)
+          const row = R.S.rowAt(g, q.u), sec = nn ? R.compAt(g, q.u, nn) : R.S.at(g, q.u), zNA = (sec.ybar - row.tb / 2) / 12;
+          const span = gd.spans.findIndex(sp => u >= sp.u0 - 1e-6 && u <= sp.u1 + 1e-6), pt = Math.round((u - gd.spans[Math.max(0, span)].u0) / gd.spans[Math.max(0, span)].L * 10);
+          const jx = {}; segs.forEach(sg => [sg.a, sg.b].forEach(j => { const P = J(+j); jx[j] = [r4(P.x), r4(P.y), r4(P.z)]; }));
+          mod.cuts.push({ g, label: (span + 1) + '.' + pt, u: r3(u), ust: r3(q.u), st: si, t: [r4(t[0]), r4(t[1])], zNA: r4(zNA), segs, joints: jx, dj: String(q.web[0]) });
+        });
+      });
+      out.models.push(mod);
+      // the grid's results for each case of this model
+      M.CASES.forEach(c => {
+        let res = null, how = '';
+        if (stageOf[c.name] && R.res[stageOf[c.name]]) { res = R.res[stageOf[c.name]]; how = 'grid stage ' + stageOf[c.name]; }
+        else {
+          const pts = [], st = M.which === 'short' ? 'll' : M.which === 'long' ? 'dc2' : 'steel';
+          c.joints.forEach(L => { const w = where.get(L.joint); if (w && L.P) w.forEach(z => nodeLoads(z.g, z.u, L.P * z.f, pts)); });
+          const line = c.area ? (g, u) => R.trib(g, u).b * c.area : null;
+          res = G.solve(md, st, { points: pts, line }); how = c.area ? 'uniform load over each girder’s tributary width' : 'the same joint loads, lever rule to the girders';
+        }
+        const fr = {}, bx = new Map(res.bRes.filter(b => b.kind === 'xf').map(b => [b.id, b]));
+        out.frames.forEach(m => { const b = bx.get(m.cf); if (b && b.members && b.members[m.idx]) fr[m.name] = r4(b.members[m.idx].N); });
+        const rc = {}; res.reac.forEach(x => { const b = out.bearings.find(q => q.g === x.g && q.support === x.support); if (b) rc[b.joint] = r4(x.R); });
+        const Mg = {}, wg = {}; mod.cuts.forEach(ct => { const a = G.at(res, ct.g, ct.ust); Mg[ct.g + '|' + ct.label] = r3(a.M); wg[ct.g + '|' + ct.label] = r4(a.w * 12); });
+        out.grid[c.name] = { model: M.which, how, frames: fr, reac: rc, M: Mg, w: wg };
+      });
+    });
+    return out;
+  }
   // one download: the three workbooks and a README
   async function csiPackage(F, A, R, o) {
     o = o || {}; const W = await csiWorkbooks(F, A, R, o); if (!W.files.length) return W;
@@ -7368,10 +7439,17 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
       'The grid and this model share their inputs, so the comparison checks the analysis, not the inputs: check the geometry, plates and',
       'loads in CSiBridge against the plans.',
     ];
-    const bytes = await zip([...W.files.map(f => ({ name: f.name, data: f.bytes })), { name: 'README.txt', data: enc(lines.join('\r\n')) }]);
+    // the companion map: names and the grid's results for every case, for the CSiBridge Companion page
+    let mapFile = null; try { mapFile = { name: `${o.name || 'grillage'}-companion-map.json`, data: enc(JSON.stringify(companionMap(F, A, R, W.files, o))) }; } catch (e) { W.warns.push('The companion map could not be written: ' + e.message); }
+    if (mapFile) lines.push('', 'Companion summary',
+      `  ${mapFile.name}: the names of this model's cross-frame members, bearings and girder section cuts, and the grid's own results`,
+      '  for every case above. Open https://bridge-se.open-dot.org/csi-companion/ and drop in this file with the CSiBridge result tables',
+      '  exported to Excel (Joint Reactions, Joint Displacements, Element Forces - Frames, Element Forces - Area Shells) to get a PDF',
+      '  companion summary: the CSiBridge results beside the grid\'s, case by case.');
+    const bytes = await zip([...W.files.map(f => ({ name: f.name, data: f.bytes })), ...(mapFile ? [mapFile] : []), { name: 'README.txt', data: enc(lines.join('\r\n')) }]);
     return { ...W, bytes, readme: lines.join('\n') };
   }
-  Object.assign(G, { csiPackage, csiModel, csiTables: tables, csiWorkbook: workbook, csiWorkbooks, zipFiles: zip, xlsxSheets: xlsx });
+  Object.assign(G, { csiPackage, csiModel, csiTables: tables, csiWorkbook: workbook, csiWorkbooks, zipFiles: zip, xlsxSheets: xlsx, companionMap });
 })();
 </script>
 <script>
@@ -8457,7 +8535,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
       const nm = 'grillage', P = await G.csiPackage(F, clone(doc.analysis), AR, { name: nm, h: +doc.analysis.options.h || 2.5, date: new Date().toISOString().slice(0, 10) });
       if (!P.bytes) { st.textContent = P.errs.join(' '); return; }
       download(nm + '-csibridge.zip', P.bytes, 'application/zip');
-      st.textContent = `${P.files.length} workbooks and a README${P.warns.length ? ' · ' + P.warns.join(' ') : ''}`;
+      st.textContent = `${P.files.length} workbooks, a README and the companion map${P.warns.length ? ' · ' + P.warns.join(' ') : ''}`;
     } catch (err) { st.textContent = 'The models could not be built: ' + err.message; }
     finally { b.disabled = false; }
   };

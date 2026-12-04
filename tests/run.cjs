@@ -604,6 +604,27 @@ guard('Steel 2D Grillage live load', () => {
     const dx = G.primsDXF([{ P, map: { ox: 10, oy: 90, k: 2 }, layer: () => 'L' }], 'in').split('\n'), i = dx.indexOf('LINE');
     is('elevation drawings: DXF line in drawing units (px = ox + x k, py = oy - y k)', [dx[i + 4], dx[i + 6], dx[i + 10], dx[i + 12]].map(Number).join(','), '0,0,50,0');
     is('elevation drawings: the path closes as a polygon', P.prims[3].close && P.prims[3].pts.length === 3, true); }
+  // CSiBridge Companion: the grillage's map of names and grid results, read back against a results workbook made here
+  if (globalThis.__csi) await (async () => { try {
+    const { G, RT, F, AT } = globalThis.__csi, files = ['steel', 'long', 'short'].map(w => ({ name: w + '.xlsx', model: G.csiModel(F, AT, RT, w, {}) }));
+    const map = JSON.parse(JSON.stringify(G.companionMap(F, AT, RT, files, { name: 'T' })));
+    is('companion map: every CSiBridge cross-frame member named, with its grid frame', map.frames.length === files[0].model.XF.length && map.frames.every(f => F.crossframes.some(c => c.id === f.cf)), true);
+    const sumR = c => Object.values(map.grid[c].reac).reduce((s, v) => s + v, 0);
+    is('companion map: the grid carries each test truck whole (72 kip)', Object.keys(map.grid).filter(c => /^TR_/.test(c)).every(c => Math.abs(sumR(c) - 72) < 0.01), true);
+    near('companion map: DC1 steel reactions are the grid stage\'s, kip', sumR('DC1_STEEL'), RT.res.steel.reac.reduce((s, r) => s + r.R, 0), 0.01);
+    const C = load('csi-companion').CSC, cut = map.models[0].cuts.find(c => c.label === '1.5'), fr = map.frames[0], b0 = map.bearings[0];
+    const shells = []; cut.segs.forEach(s => s.areas.forEach(a => [s.a, s.b].forEach(j => shells.push(['A', a, j, 'DC1_STEEL', 2, 2, 0]))));
+    const sheets = [{ name: 'a', rows: [['TABLE:  Element Forces - Frames'], ['Frame', 'Station', 'OutputCase', 'P'], ['Text', 'ft', 'Text', 'Kip'], [fr.name, 0, 'DC1_STEEL', 0.8 * map.grid.DC1_STEEL.frames[fr.name]]] },
+      { name: 'b', rows: [['TABLE:  Joint Reactions'], ['Joint', 'OutputCase', 'F3'], ['Text', 'Text', 'Kip'], [b0.joint, 'DC1_STEEL', map.grid.DC1_STEEL.reac[b0.joint]]] },
+      { name: 'c', rows: [['TABLE:  Element Forces - Area Shells'], ['Area', 'Joint', 'OutputCase', 'F11', 'F22', 'F12'], ['Text', 'Text', 'Text', 'Kip/ft', 'Kip/ft', 'Kip/ft'], ...shells.map(r => r.slice(1))] }];
+    const D = C.newData(); await C.addWorkbook(D, map, await G.xlsxSheets(sheets), 'r.xlsx'); const K = C.compare(map, D), c1 = K.byCase.DC1_STEEL;
+    near('companion: a member read by its CSiBridge name (CSi / grid)', c1.frames[0].csi / c1.frames[0].grid, 0.8, 1e-9);
+    near('companion: a reaction read by its joint (CSi / grid)', c1.reac[0].csi / c1.reac[0].grid, 1, 1e-9);
+    const x = c1.cuts.find(q => q.c === cut), L = cut.segs.map(s => { const a = cut.joints[s.a], b = cut.joints[s.b]; return { l: Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]), z: (a[2] + b[2]) / 2 - cut.zNA }; });
+    near('companion: a section cut with 2 kip/ft along the girder everywhere carries N = 2 x its edge lengths', x.Nc, 2 * L.reduce((s, q) => s + q.l, 0), 1e-9);
+    near('companion: and M = -2 x the first moment of its edges about the neutral axis', x.Mc, -2 * L.reduce((s, q) => s + q.l * q.z, 0), 1e-9);
+    is('companion: cuts with no shell results report no moment (not a partial one)', c1.cuts.filter(q => q.c !== cut).every(q => q.Mc == null), true);
+  } catch (err) { is('CSiBridge companion', err.message, 'no error'); } })();
   if (globalThis.__book) await (async () => { try {
     const { G, ctx } = globalThis.__book, txt = u => Buffer.from(u).toString('latin1');
     const sm = txt(await G.calcBook(Object.assign({}, ctx, { mode: 'summary' }))), fb = txt(await G.calcBook(Object.assign({}, ctx, { mode: 'full' })));
