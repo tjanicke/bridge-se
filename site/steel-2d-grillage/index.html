@@ -234,7 +234,7 @@ h3 select{font:inherit;text-transform:none;letter-spacing:0;padding:2px 4px;widt
       <div class="tbl-wrap" style="margin-top:10px"><table class="res" id="refDet"></table></div>
     </section>
     <section class="card" id="llCard">
-      <div class="card-h"><h2>Live load, HL-93</h2><div class="toolbar"><span class="status" id="llStatus"></span><button id="btnLL" class="primary">Run live load</button></div></div>
+      <div class="card-h"><h2 id="llHead">Live load, HL-93</h2><div class="toolbar"><span class="status" id="llStatus"></span><button id="btnLL" class="primary">Run live load</button></div></div>
       <div class="progress" id="llProg" hidden><div></div></div>
       <div id="llMsgs"></div>
       <div class="anbar"><div><span class="lbl" id="llqLbl">Result</span><div class="seg small" role="group" aria-labelledby="llqLbl" id="llQty">
@@ -5506,7 +5506,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     deck: { ts: 8, wear: 0.5, haunch: 4, hw: 18, fc: 4, wc: 0.150, ohL: 3.5, ohR: 3.5, sip: 15, n: 0, strips: true, stripSpacing: 0 },
     // DC2 items: to 'equal' (shared by all girders), a list of girders ('G1, G4'), or 'left' / 'right' deck edge with
     // its distance in from the edge (ft): a line load and a torque on the exterior girder, shared out by the grid
-    loads: { steelExtra: 5, xfWeight: 1.0, dc2: [{ name: 'Left barrier', w: 0.4, to: 'left', at: 0.75 }, { name: 'Right barrier', w: 0.4, to: 'right', at: 0.75 }], dw: 25, dwEdge: 1.5 },
+    loads: { steelExtra: 5, xfWeight: '', dc2: [{ name: 'Left barrier', w: 0.4, to: 'left', at: 0.75 }, { name: 'Right barrier', w: 0.4, to: 'right', at: 0.75 }], dw: 25, dwEdge: 1.5 },
     // cross-frame: truss members by shape or area; AASHTO 4.6.3.3.4c axial stiffness factors by member type (single
     // angles and flange-connected tees 0.65 noncomposite, 0.75 composite; 1 for other members), or Rnc / Rc for all. ends: the type used
     // on the support lines
@@ -5599,11 +5599,22 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
       topChord: e.topChord != null ? e.topChord : cf.topChord,
     });
   }
+  // self-weight of one cross-frame, kip: each member's area times its length between work points (the frame's truss
+  // geometry at its girders' depth), steel at 490 pcf; members given by area only count by that area
+  function frameWeight(x, S, cf0) {
+    const c = frameProps(cf0, x.tag === 'support'), has = v => v !== '' && v != null && isFinite(+v);
+    const sA = S.at(x.gA, x.uA), sB = S.at(x.gB, x.uB);
+    const h = has(c.zt) ? Math.max(1, Math.min(sA.d, sB.d) - (num(c.zb) || 0) - num(c.zt)) : num(c.h) > 0 ? num(c.h) : 0.75 * Math.min(sA.d, sB.d);
+    const a = q => ({ A: q ? memArea(q) : 0, R: 1 });
+    try { const T = G.truss(x.L, { type: c.type || 'X', h, e: num(c.e) || 0, top: a(c.top), bot: a(c.bot), diag: a(c.diag), topChord: c.topChord !== false });
+      return T.mem.reduce((s, q) => s + q.EA / 29000 * q.l, 0) / 144 * 0.490; } catch (err) { return 0; } // EA in kip: E 29,000 ksi x A in2
+  }
   function analyze(F, A) {
     A = A || {};
     const deck = Object.assign({}, DEF.deck, A.deck), loads = Object.assign({}, DEF.loads, A.loads);
     const cf = Object.assign({}, DEF.crossframe, A.crossframe), opt = Object.assign({}, DEF.options, A.options);
     const errs = [], warns = [];
+    const xtra = 1 + (num(loads.steelExtra) || 0) / 100; // detail steel: girder plates and cross-frames
     const S = sectionFn(F, A.sections || DEF.sections); errs.push(...S.errs);
     if (!(num(deck.ts) > 0)) errs.push('Deck thickness must be positive.');
     const n = num(deck.n) > 0 ? num(deck.n) : modular(num(deck.fc) || 4), n3 = 3 * n;
@@ -5685,7 +5696,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
       return s + (t === 'left' ? -1 : 1) * (num(it.w) || 0) * ecc;
     }, 0);
     const line = {
-      steel: (gid, u) => S.at(gid, u).A / 144 * 0.490 * (1 + (num(loads.steelExtra) || 0) / 100),
+      steel: (gid, u) => S.at(gid, u).A / 144 * 0.490 * xtra,
       // deck: tributary width at full thickness plus the haunch; SIP forms only between flange edges in the bays
       deck: (gid, u) => { const tb = trib(gid, u), r = S.rowAt(gid, u), bf = r.bt / 12;
         const clear = (tb.extL ? 0 : Math.max(0, tb.left - bf / 2)) + (tb.extR ? 0 : Math.max(0, tb.right - bf / 2));
@@ -5693,8 +5704,12 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
       dc2: (gid) => (loads.dc2 || []).reduce((s, it) => { const ids = dc2To(it); return ids.includes(gid) ? s + (num(it.w) || 0) / ids.length : s; }, 0),
       dw: (gid, u) => { const tb = trib(gid, u), e = num(loads.dwEdge) || 0; const b = tb.b - (tb.extL ? Math.min(e, tb.left) : 0) - (tb.extR ? Math.min(e, tb.right) : 0); return Math.max(0, b) * (num(loads.dw) || 0) / 1000; },
     };
-    const xfW = num(loads.xfWeight) || 0, pts = [];
-    if (xfW) { F.crossframes.forEach(x => { pts.push({ node: md.nodeAt(x.gA, x.uA), P: xfW / 2 }); pts.push({ node: md.nodeAt(x.gB, x.uB), P: xfW / 2 }); }); F.members.forEach(m => { pts.push({ node: md.nodeAt(m.gA, m.uA), P: xfW / 2 }); pts.push({ node: md.nodeAt(m.gB, m.uB), P: xfW / 2 }); }); }
+    // cross-frame self-weight, half to each girder at its ends (DC1 steel): a weight typed in for every frame, else each
+    // frame's own from its members, work point to work point, times the detail steel factor; diaphragms only when typed
+    const xfOver = loads.xfWeight !== '' && loads.xfWeight != null && isFinite(+loads.xfWeight) ? +loads.xfWeight : null, xfWt = {}, pts = [];
+    F.crossframes.forEach(x => { xfWt[x.id] = xfOver != null ? xfOver : frameWeight(x, S, cf) * xtra; });
+    F.crossframes.forEach(x => { const P = xfWt[x.id]; if (P > 0) { pts.push({ node: md.nodeAt(x.gA, x.uA), P: P / 2 }); pts.push({ node: md.nodeAt(x.gB, x.uB), P: P / 2 }); } });
+    if (xfOver) F.members.forEach(m => { pts.push({ node: md.nodeAt(m.gA, m.uA), P: xfOver / 2 }); pts.push({ node: md.nodeAt(m.gB, m.uB), P: xfOver / 2 }); });
     const res = {};
     STAGES.forEach(st => {
       const r = G.solve(md, st.id, { line: line[st.id], points: st.id === 'steel' ? pts : [], torque: st.id === 'dc2' ? dc2Torque : null });
@@ -5723,7 +5738,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     }
     // tributary sanity
     if (F.members.length && cf.model === 'truss') warns.push('Diaphragms are modeled as beams (I, J given under Diaphragms).');
-    return { md, res, stages: STAGES, fit, n, n3, S, trib, compAt, stripLines, line, errs, warns, cf, deck, loads, opt };
+    return { md, res, stages: STAGES, fit, n, n3, S, trib, compAt, stripLines, line, errs, warns, cf, deck, loads, opt, xfWt, xfOver };
   }
 
   // tenth points of each span of a girder (u along it)
@@ -6762,6 +6777,8 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
       ['Members, on supports', 'top ' + memTxt(endP.top) + '; bottom ' + memTxt(endP.bot) + '; diagonals ' + memTxt(endP.diag)],
       ['Stiffness factor R', (cf.Rnc !== '' && cf.Rnc != null ? 'noncomposite ' + cf.Rnc : 'noncomposite by member type') + ', ' + (cf.Rc !== '' && cf.Rc != null ? 'composite ' + cf.Rc : 'composite by member type') + ' (4.6.3.3.4c)'],
       ['Deck', fn(+dk.ts, 2) + ' in. slab, ' + fn(+dk.haunch, 2) + ' in. haunch, f′c ' + fn(+dk.fc, 1) + ' ksi, overhangs ' + fn(+dk.ohL, 2) + ' / ' + fn(+dk.ohR, 2) + ' ft, n = ' + fn(R.n, 2) + ' (3n = ' + fn(R.n3, 2) + ')'],
+      ['DC1 steel', (() => { const pct = fn(+ld.steelExtra || 0, 1), w = Object.values(R.xfWt || {}), lo = w.length ? Math.min(...w) : 0, hi = w.length ? Math.max(...w) : 0;
+        return 'girder plates at 490 pcf + ' + pct + '% detail steel; cross-frames ' + (R.xfOver != null ? fn(R.xfOver, 2) + ' kip each as entered' : 'by their members, work point to work point, + ' + pct + '%: ' + (hi - lo < 0.005 ? fn(hi, 2) : fn(lo, 2) + ' to ' + fn(hi, 2)) + ' kip each') + ', half to each girder'; })()],
       ['DC2', (ld.dc2 || []).map(q => q.name + ' ' + fn(+q.w, 3) + ' k/ft').join('; ') || 'none'], ['DW', fn(+ld.dw, 1) + ' psf'],
       ['Lack of fit (EL)', R.fit ? R.fit + ', ±4% band on the forcing' : 'not included'],
       ['Live load', !LL ? 'not run' : (LL.ped ? 'pedestrian bridge (Guide Spec): 90 psf over the deck' + (LL.ped.W > 0 ? ' or the H' + (LL.ped.W / 2) + ' maintenance vehicle' : ', no vehicle') + ', no fatigue truck, deflection span / 360' : 'HL-93, ' + LL.NL + ' design lane' + (LL.NL === 1 ? '' : 's') + ' on a ' + fx(LL.W, 1) + ' ft roadway' + (LL.varies ? ' (narrowest ' + fx(LL.wMin, 1) + ' ft)' : '')) + ', influence surfaces' + (LL.permit ? '; permit trucks (' + LL.permit.vehicles.map(v => v.name).join(', ') + ', ' + (LL.permit.single ? 'crossing alone' : 'with traffic') + ') under Strength II at ' + fx(LL.permit.gDesign, 2) : '')]];
@@ -7067,8 +7084,9 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     const deckLine = (spec, w) => { const out = []; ST.forEach((_, i) => { const ref = GJ[spec.side === 'R' ? IDS[nG - 1] : IDS[0]], L = (i ? (ref[i].u - ref[i - 1].u) / 2 : 0) + (i + 1 < ST.length ? (ref[i + 1].u - ref[i].u) / 2 : 0); out.push(...deckLoad(i, 0, spec, w * L)); }); return out; };
     if (STEEL) {
       CASES.push(girderCase('DC1_STEEL', R.line.steel));
-      const xw = num(R.loads.xfWeight) || 0;
-      if (xw) { const c = CASES[0]; F.crossframes.forEach(x => [[x.gA, x.uA], [x.gB, x.uB]].forEach(([g, u]) => c.joints.push({ joint: GJ[g][nearSt(g, u).i].web[TOP], P: xw / 2 }))); }
+      // cross-frame self-weight as the grid applies it (the frame members here carry no weight of their own)
+      const xw = x => (R.xfWt && R.xfWt[x.id] != null ? R.xfWt[x.id] : num(R.loads.xfWeight) || 0), c = CASES[0];
+      F.crossframes.forEach(x => { const P = xw(x); if (P > 0) [[x.gA, x.uA], [x.gB, x.uB]].forEach(([g, u]) => c.joints.push({ joint: GJ[g][nearSt(g, u).i].web[TOP], P: P / 2 })); });
       CASES.push(girderCase('DC1_DECK', R.line.deck));
       if (R.res.fit) { // EL: each member forced from its made length (the grid's lack of fit), as equal and opposite joint forces
         const c = { name: 'EL_FIT', joints: [] };
@@ -7307,7 +7325,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
   const AN0 = () => ({
     sections: [{ girders: '', on: '', rows: [{ L: 0, D: 60, tw: 0.5625, bt: 16, tt: 1, bb: 18, tb: 1.25 }] }],
     deck: { ts: 8, wear: 0.5, haunch: 3.5, hw: 16, fc: 4, wc: 0.150, ohL: 3.5, ohR: 3.5, sip: 15, n: '', strips: true },
-    loads: { steelExtra: 5, xfWeight: 0.8, dc2: [{ name: 'Left barrier', w: 0.4, to: 'left', at: 0.75 }, { name: 'Right barrier', w: 0.4, to: 'right', at: 0.75 }], dw: 25, dwEdge: 1.5 },
+    loads: { steelExtra: 5, xfWeight: '', dc2: [{ name: 'Left barrier', w: 0.4, to: 'left', at: 0.75 }, { name: 'Right barrier', w: 0.4, to: 'right', at: 0.75 }], dw: 25, dwEdge: 1.5 },
     crossframe: { model: 'truss', type: 'X', endType: 'X', h: '', zt: 4, e: 0, zb: 4, top: { shape: 'L5X5X1/2' }, bot: { shape: 'L5X5X1/2' }, diag: { shape: 'L5X5X1/2' }, Rnc: '', Rc: '', topChord: true, deckTie: true, beam: { I: 8000, J: 5 }, end: {} },
     diaphragm: { I: 1500, J: 5 },
     options: { warping: true, twistAtBearings: false, h: 2.5, deckHoldsTop: true, webFlex: true, shear: true },
@@ -7328,7 +7346,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
   EX.mdx4.analysis = Object.assign(AN0(), {
     sections: [{ girders: '', on: 'G1', rows: [{"L": 123.623, "D": 80, "tw": 0.6875, "bt": 22, "tt": 1, "bb": 24, "tb": 1.25}, {"L": 19.82, "D": 80, "tw": 0.6875, "bt": 22, "tt": 1.25, "bb": 24, "tb": 1.25}, {"L": 44.467, "D": 80, "tw": 0.6875, "bt": 22, "tt": 1.75, "bb": 24, "tb": 2}, {"L": 28.949, "D": 80, "tw": 0.6875, "bt": 22, "tt": 1.25, "bb": 24, "tb": 1.25}, {"L": 104.723, "D": 80, "tw": 0.6875, "bt": 22, "tt": 1, "bb": 24, "tb": 1.25}, {"L": 24.712, "D": 80, "tw": 0.6875, "bt": 22, "tt": 1.5, "bb": 24, "tb": 1.5}, {"L": 49.408, "D": 80, "tw": 0.6875, "bt": 22, "tt": 2, "bb": 24, "tb": 2.75}, {"L": 33.215, "D": 80, "tw": 0.6875, "bt": 22, "tt": 1.5, "bb": 24, "tb": 1.5}, {"L": 109.947, "D": 80, "tw": 0.6875, "bt": 22, "tt": 1, "bb": 24, "tb": 1.5}, {"L": 25.587, "D": 80, "tw": 0.6875, "bt": 22, "tt": 1.25, "bb": 24, "tb": 1.5}, {"L": 44.467, "D": 80, "tw": 0.6875, "bt": 22, "tt": 1.75, "bb": 24, "tb": 2.5}, {"L": 26.661, "D": 80, "tw": 0.6875, "bt": 22, "tt": 1.25, "bb": 24, "tb": 1.5}, {"L": 0, "D": 80, "tw": 0.6875, "bt": 22, "tt": 1, "bb": 24, "tb": 1.25}] }],
     deck: { ts: 8, wear: 0.5, haunch: 5, hw: 22, fc: 4, wc: 0.150, ohL: 3.75, ohR: 3.75, sip: 0, n: 8, strips: true },
-    loads: { steelExtra: 8, xfWeight: 1.4, dc2: [{ name: 'Exterior girders', w: 0.6, to: 'G1, G4' }, { name: 'Interior girders', w: 0.5, to: 'G2, G3' }], dw: 35, dwEdge: 1.5 },
+    loads: { steelExtra: 8, xfWeight: '', dc2: [{ name: 'Exterior girders', w: 0.6, to: 'G1, G4' }, { name: 'Interior girders', w: 0.5, to: 'G2, G3' }], dw: 35, dwEdge: 1.5 },
     crossframe: { model: 'truss', type: 'X', endType: 'X', h: '', zt: 8.25, e: 6, zb: 6, top: { shape: 'L6X6X3/4' }, bot: { shape: 'L6X6X3/4' }, diag: { shape: 'L6X6X3/4' }, Rnc: '', Rc: '', topChord: true, deckTie: true, beam: { I: 8103, J: 4.8 }, end: {} },
   });
   const XY0 = { ext: 1, girders: [{ id: 'G1', pts: [[0, 10], [200, 14]], trim: true }, { id: 'G2', pts: [[0, 0], [200, 0]], trim: true }, { id: 'G3', pts: [[0, -10], [200, -14]], trim: true }],
@@ -7556,6 +7574,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
   // ---------- rail: live load (HL-93 or a pedestrian bridge, and permit trucks) ----------
   function railLL(b) {
     const w = doc.analysis.ll || {}, ped = w.design === 'ped', perm = w.permit === 'include', pv = (w.permits && w.permits.vehicles) || [];
+    if ($('#llHead')) $('#llHead').textContent = 'Live load, ' + (ped ? 'pedestrian bridge' : 'HL-93') + (perm ? ' + permit trucks' : '');
     const rows = pv.map((v, i) => `<tr>
       <td><input class="t" data-k="${b}.ll.permits.vehicles.${i}.name" data-t="txt" value="${esc(v.name || '')}" aria-label="Name"></td>
       <td><input class="t" data-k="${b}.ll.permits.vehicles.${i}.w" data-t="txt" value="${esc(v.w || '')}" aria-label="Axle weights, kip"></td>
@@ -7611,7 +7630,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
         ${fNum('Concrete weight', 'kcf', b + '.deck.wc')}${fNum('SIP forms', 'psf', b + '.deck.sip', 'Between flange edges')}
         ${fNum('Overhang left', 'ft', b + '.deck.ohL', 'From the exterior girder')}${fNum('Overhang right', 'ft', b + '.deck.ohR')}</div>
         ${fChk('Transverse deck strips in the composite stages (deck plate bending and twisting between girders)', b + '.deck.strips')}`, false)
-      + grp('Loads', `<div class="fields">${fNum('Detail steel', '%', b + '.loads.steelExtra', 'Added to the plate weight')}${fNum('Each cross-frame', 'kip', b + '.loads.xfWeight', 'Half to each girder')}</div>
+      + grp('Loads', `<div class="fields">${fNum('Detail steel', '%', b + '.loads.steelExtra', 'Added to the girder plates and the cross-frame members (stiffeners, connection plates, gussets, bolts)')}${fNum('Each cross-frame', 'kip', b + '.loads.xfWeight', 'Blank: each frame\'s own weight from its members. A value here replaces it for every frame (and diaphragm). Half to each girder')}</div>
         <h3>DC2</h3><p class="hint">To: <b>equal</b> (shared by all girders), <b>left</b> or <b>right</b> deck edge with its distance in from the edge (a line load and torque on the exterior girder that the grid shares out), or a list of girders.</p>
         <datalist id="dc2to"><option value="equal"><option value="left"><option value="right"></datalist>
         <table class="mini"><colgroup><col style="width:34%"><col><col style="width:22%"><col><col style="width:30px"></colgroup><thead><tr><th>Item</th><th>k/ft</th><th>To</th><th>In ft</th><th></th></tr></thead><tbody>${dc2}</tbody></table>
@@ -8362,7 +8381,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     const finish = (L, err) => {
       b.disabled = false; prog.hidden = true;
       if (err) { LL = null; $('#llMsgs').innerHTML = `<div class="msg err" role="alert"><b>The live-load analysis could not run</b><span>${esc(err)}</span></div>`; $('#llStatus').textContent = ''; showLL(); return; }
-      LL = L; llKey = key; $('#llStatus').textContent = `${L.NL} design lane${L.NL > 1 ? 's' : ''} on ${L.varies ? fx(L.wMin, 1) + '–' : ''}${fx(L.W, 1)} ft${L.ped ? ` · pedestrian bridge, 90 psf${L.ped.W > 0 ? ' or H' + (L.ped.W / 2) + ' vehicle' : ', no vehicle'}` : ''}${L.permit ? ` · ${L.permit.vehicles.length} permit truck${L.permit.vehicles.length > 1 ? 's' : ''} (${L.permit.single ? 'alone' : 'with traffic'})` : ''} · ${L.out.length} responses · ${(Math.round(performance.now() - t0) / 1000).toFixed(1)} s`; showLL();
+      LL = L; llKey = key; $('#llStatus').textContent = `${L.ped ? `90 psf on ${fx(L.W, 1)} ft${L.ped.W > 0 ? ' or H' + (L.ped.W / 2) + ' vehicle' : ', no vehicle'}` : `${L.NL} design lane${L.NL > 1 ? 's' : ''} on ${L.varies && L.W - L.wMin > 0.05 ? fx(L.wMin, 1) + '–' : ''}${fx(L.W, 1)} ft`}${L.permit ? ` · ${L.permit.vehicles.length} permit truck${L.permit.vehicles.length > 1 ? 's' : ''} (${L.permit.single ? 'alone' : 'with traffic'})` : ''} · ${L.out.length} responses · ${(Math.round(performance.now() - t0) / 1000).toFixed(1)} s`; showLL();
     };
     if (!llWorker) llWorker = makeWorker();
     const A = clone(doc.analysis);
@@ -8398,7 +8417,8 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     h += `<text x="${pad.l}" y="${pad.t - 2}" font-size="11" fill="var(--muted)" dy="10" dx="4">${QL[q]}</text><line id="llX" x1="0" x2="0" y1="${pad.t}" y2="${H - pad.b}" stroke="var(--ink)" opacity="0"/>`;
     svgA.setAttribute('viewBox', `0 0 ${W} ${H}`); svgA.innerHTML = h;
     $('#llLegend').innerHTML = ser.map(s => `<span><i class="sw" style="background:${colorOf(s.i)}"></i>${esc(s.gid)}</span>`).join('') + '<span>solid: largest · dashed: smallest</span>';
-    $('#llNote').textContent = 'At the tenth points of each span. Includes dynamic load allowance and multiple presence factors (except fatigue); the 90% pair of trucks is included for negative moment between points of dead-load contraflexure and for pier reactions.';
+    $('#llNote').textContent = LL && LL.ped ? 'At the tenth points of each span. Pedestrian bridge: the larger of 90 psf over the deck (placed where it adds to each effect) and the maintenance vehicle' + (LL.ped.mpf ? ' with its multiple presence factor' : '') + '; no dynamic load allowance and no fatigue truck.' + (LL.permit ? ' Permit trucks with 33% dynamic load allowance.' : '')
+      : 'At the tenth points of each span. Includes dynamic load allowance and multiple presence factors (except fatigue); the 90% pair of trucks is included for negative moment between points of dead-load contraflexure and for pier reactions.';
     llChart.state = { ser, X, x0, x1, pad, W };
   }
   $('#llChart').addEventListener('pointermove', e => {

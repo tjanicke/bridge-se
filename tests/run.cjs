@@ -500,6 +500,12 @@ guard('Steel 2D Grillage flared roadway', () => {
     loads: { steelExtra: 0, xfWeight: 0, dc2: [], dw: 0, dwEdge: 1 }, crossframe: { model: 'truss', type: 'X', endType: 'X', h: 36, e: 0, zb: 1, top: { A: 4 }, bot: { A: 4 }, diag: { A: 4 }, Rnc: 1, Rc: 1, topChord: true, deckTie: true }, options: { warping: false, h: 2.5 } };
   const R = G.analyze(F, A), L = G.liveLoad(R, { ds: 2 }), Lc = G.liveLoad(R, { ds: 2, curbs: { L: 8, R: 1 } });
   near('flared deck: widest roadway, ft', L.W, 34, 0.6, '30 ft out to out + 2 × (3 − 1)');
+  // cross-frame self-weight from its members: X frame, chords L apart, work points 36 in. apart, 4 in² members, 490 pcf
+  { const A2 = JSON.parse(JSON.stringify(A)); A2.loads.xfWeight = ''; A2.loads.steelExtra = 10; const R2 = G.analyze(F, A2), x = F.crossframes.find(c => c.tag !== 'support');
+    near('cross-frame weight: members work point to work point, + detail steel, kip', R2.xfWt[x.id], 4 / 144 * (2 * x.L + 2 * Math.hypot(x.L, 3)) * 0.490 * 1.1, 1e-9, 'A (2L + 2√(L² + h²)) γ (1.10)');
+    const tot = st => R2.res[st].reac.reduce((q, r) => q + r.R, 0), girders = F.girders.reduce((q, g) => q + R2.S.at(g.id, g.L / 2).A / 144 * 0.490 * 1.1 * g.L, 0);
+    near('cross-frame weight: the steel stage carries the plates and every frame, kip', tot('steel'), girders + Object.values(R2.xfWt).reduce((q, v) => q + v, 0), 0.02 * girders);
+    A2.loads.xfWeight = 0.5; is('cross-frame weight: a value entered replaces it for every frame', Object.values(G.analyze(F, A2).xfWt).every(v => v === 0.5), true); }
   near('flared deck: narrowest roadway, ft', L.wMin, 24, 0.6, '20 ft out to out + 2 × (3 − 1)');
   near('flared deck: a curb 8 ft in from the left edge narrows it by 7 ft', Lc.W, 27, 0.6);
   const mid = r => r.kind === 'M' && r.g === 'G1' && r.pt === 5;
