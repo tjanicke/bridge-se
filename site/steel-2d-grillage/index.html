@@ -3566,35 +3566,37 @@ h3 select{font:inherit;text-transform:none;letter-spacing:0;padding:2px 4px;widt
     const sup = res.supX, L = sup[sup.length - 1], W = opt.width || 860, padL = opt.padL != null ? opt.padL : 40, padR = opt.padR != null ? opt.padR : 20;
     const X = opt.X || (v => padL + (W - padL - padR) * v / L);
     const secs = model.ranges.map(r => ({ r, P: res.secTable.find(t => t.id === r.sec) })).filter(q => q.P);
-    const dMax = Math.max(...secs.map(q => q.P.P.g.d)), webH = 64, k = webH / dMax, ft = t => Math.max(2.5, Math.min(12, t * 4)); // flange thickness drawn x4 (min 2.5 px)
-    const studs = opt.studs, Hs = studs && studs.zones.length ? 24 : 0, yTop = 36 + Hs, H = yTop + webH + 62;
+    // web depth to scale and its top level along the girder; flange thickness drawn x4 (min 2.5 px), a thicker plate standing
+    // out from the web (top flanges up, bottom flanges down), as fabricated
+    const DMax = Math.max(...secs.map(q => q.P.P.g.D)), webH = 56, k = webH / DMax, ft = t => Math.max(2.5, Math.min(12, t * 4));
+    const tTx = Math.max(...secs.map(q => ft(q.P.P.g.tt))), tBx = Math.max(...secs.map(q => ft(q.P.P.g.tb)));
+    const studs = opt.studs, Hs = studs && studs.zones.length ? 24 : 0, yTop = 36 + Hs, yW = yTop + tTx, yBot = yW + webH + tBx, H = yBot + 62;
     const C = { ink: 'var(--ink, #1f2a2e)', mute: 'var(--muted, #5b6770)', line: 'var(--line, #c9d0d4)', web: 'var(--sunk, #e8ecee)', fl: 'var(--girder, var(--accent, #2f6f8f))', deck: 'var(--line, #c9d0d4)', stud: 'var(--accent, #2f6f8f)', sup: 'var(--surface, #fff)' };
     let s = `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Girder elevation: plates, bearings, cross-frames and shear studs" style="font-family:var(--f-mono, ui-monospace, monospace);font-size:10.5px;display:block">`;
     const T = (x, y, t, a, c, w) => `<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" text-anchor="${a || 'middle'}" fill="${c || C.mute}"${w ? ' font-weight="600"' : ''}>${esc(t)}</text>`;
     // spans and bearings
     model.spans.forEach((sp, i) => { const a = sup[i], b = sup[i + 1]; s += T((X(a) + X(b)) / 2, 12, (model.spans.length <= 6 ? 'Span ' + (i + 1) + ' · ' : (i + 1) + ' · ') + ftIn(sp), 'middle', C.ink, true); });
     // plates: web, then flanges (thickness exaggerated), top-of-steel level
-    const yB = q => yTop + q.P.P.g.d * k; // bottom of this section's bottom flange
-    secs.forEach(q => { const g = q.P.P.g, x0 = X(Math.max(0, q.r.from)), x1 = X(Math.min(L, q.r.to)), w = Math.max(1, x1 - x0), tt = ft(g.tt), tb = ft(g.tb), yb = yB(q);
-      s += `<rect x="${x0.toFixed(1)}" y="${(yTop + tt).toFixed(1)}" width="${w.toFixed(1)}" height="${Math.max(1, yb - tb - yTop - tt).toFixed(1)}" fill="${C.web}" stroke="${C.line}" stroke-width=".6"/>`;
-      s += `<rect x="${x0.toFixed(1)}" y="${yTop}" width="${w.toFixed(1)}" height="${tt.toFixed(1)}" fill="${C.fl}"/>`;
-      s += `<rect x="${x0.toFixed(1)}" y="${(yb - tb).toFixed(1)}" width="${w.toFixed(1)}" height="${tb.toFixed(1)}" fill="${C.fl}"/>`;
+    secs.forEach(q => { const g = q.P.P.g, x0 = X(Math.max(0, q.r.from)), x1 = X(Math.min(L, q.r.to)), w = Math.max(1, x1 - x0), tt = ft(g.tt), tb = ft(g.tb), yw = yW + g.D * k, yb = yw + tb;
+      s += `<rect x="${x0.toFixed(1)}" y="${yW.toFixed(1)}" width="${w.toFixed(1)}" height="${Math.max(1, yw - yW).toFixed(1)}" fill="${C.web}" stroke="${C.line}" stroke-width=".6"/>`;
+      s += `<rect x="${x0.toFixed(1)}" y="${(yW - tt).toFixed(1)}" width="${w.toFixed(1)}" height="${tt.toFixed(1)}" fill="${C.fl}"/>`;
+      s += `<rect x="${x0.toFixed(1)}" y="${yw.toFixed(1)}" width="${w.toFixed(1)}" height="${tb.toFixed(1)}" fill="${C.fl}"/>`;
       const lab = (t, y) => (w > t.length * 6.3 + 6 ? T((x0 + x1) / 2, y, t) : '');
       s += lab(`PL ${frac(g.bt)}×${frac(g.tt)}`, 28);
       s += lab(`PL ${frac(g.bb)}×${frac(g.tb)}`, yb + 12);
-      if (w > 90) s += T((x0 + x1) / 2, (yTop + tt + yb - tb) / 2 + 4, `Web ${frac(g.D)}×${frac(g.tw)}`);
+      if (w > 90) s += T((x0 + x1) / 2, (yW + yw) / 2 + 4, `Web ${frac(g.D)}×${frac(g.tw)}`);
     });
     // section changes: dashed line and distance from the girder start
     // labels on up to two rows, left out where they would still collide
     const rowEnd = [-1e9, -1e9];
     model.ranges.slice(0, -1).forEach(r => { if (r.to <= 0 || r.to >= L) return; const x = X(r.to), t = ftIn(r.to), w = t.length * 6.3;
-      s += `<line x1="${x.toFixed(1)}" y1="${yTop - 2}" x2="${x.toFixed(1)}" y2="${yTop + webH + 18}" stroke="${C.mute}" stroke-width=".7" stroke-dasharray="3 2"/>`;
-      const row = x - w / 2 > rowEnd[0] + 4 ? 0 : x - w / 2 > rowEnd[1] + 4 ? 1 : -1; if (row >= 0) { rowEnd[row] = x + w / 2; s += T(x, yTop + webH + 30 + 12 * row, t); } });
+      s += `<line x1="${x.toFixed(1)}" y1="${yTop - 2}" x2="${x.toFixed(1)}" y2="${yBot + 18}" stroke="${C.mute}" stroke-width=".7" stroke-dasharray="3 2"/>`;
+      const row = x - w / 2 > rowEnd[0] + 4 ? 0 : x - w / 2 > rowEnd[1] + 4 ? 1 : -1; if (row >= 0) { rowEnd[row] = x + w / 2; s += T(x, yBot + 30 + 12 * row, t); } });
     // cross-frames / bracing
     (opt.braces || res.braces || []).forEach(b => { if (sup.some(x => Math.abs(x - b) < 0.01) || b <= 0 || b >= L) return; const x = X(b);
-      s += `<line x1="${x.toFixed(1)}" y1="${(yTop + 6).toFixed(1)}" x2="${x.toFixed(1)}" y2="${(yTop + webH - 4).toFixed(1)}" stroke="${C.ink}" stroke-width="1" opacity=".45"/>`; });
+      s += `<line x1="${x.toFixed(1)}" y1="${(yW + 2).toFixed(1)}" x2="${x.toFixed(1)}" y2="${(yW + webH - 2).toFixed(1)}" stroke="${C.ink}" stroke-width="1" opacity=".45"/>`; });
     // bearings
-    sup.forEach((x, i) => { const y = yTop + webH + 4, end = i === 0 || i === sup.length - 1;
+    sup.forEach((x, i) => { const y = yBot + 2, end = i === 0 || i === sup.length - 1;
       s += `<path d="M${X(x).toFixed(1)} ${y}l-6 10h12z" fill="${end ? C.sup : C.ink}" stroke="${C.ink}" stroke-width="1.1"/>`; });
     // shear stud zones over the top flange: tick marks at a drawn pitch, the zone's spacing above
     if (Hs) {
