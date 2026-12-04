@@ -3687,6 +3687,10 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
             cx += wd; });
           return;
         }
+        if (o.rot) { // o.rot: degrees, clockwise on the page (y down), about (x, y)
+          const r = -o.rot * Math.PI / 180, c = Math.cos(r), sn = Math.sin(r), dx = cx - x;
+          ops.push('/' + FKEY[sg.f] + ' ' + n2(size) + ' Tf ' + [c, sn, -sn, c].map(v => v.toFixed(4)).join(' ') + ' ' + n2(x + dx * c) + ' ' + n2(this.Y(y) + dx * sn) + ' Tm (' + esc(sg.codes) + ') Tj');
+        } else
         ops.push('/' + FKEY[sg.f] + ' ' + n2(size) + ' Tf 1 0 0 1 ' + n2(cx) + ' ' + n2(this.Y(y) + (o.rise || 0)) + ' Tm (' + esc(sg.codes) + ') Tj');
         cx += sg.f === 'S' ? sg.codes.reduce((a, c) => a + (symW[c] || 500), 0) * size / 1000 : sg.codes.reduce((a, c) => a + (MET.w[FONTS[sg.f]][c] || 556), 0) * size / 1000;
       });
@@ -6507,26 +6511,120 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     return `${gs.length} girders, ${sp.length} span${sp.length > 1 ? 's' : ''} (${sp.map(s => fx(s.L, 1)).join(' + ')} ft on ${gs[0] ? gs[0].id : ''})` + (Math.max(...skews) > 0.5 ? `, skew to ${fx(Math.max(...skews), 1)}°` : ', square') + (curved ? `, curved, R ≥ ${fx(R, 0)} ft` : '');
   }
 
+  // ---------- framing geometry: dimensions for the plan figure and the tables ----------
+  const fi = v => { const t = Math.round(Math.abs(v) * 12 * 8) / 8, f = Math.floor(t / 12 + 1e-9), i = t - 12 * f, w = Math.floor(i + 1e-9), fr = Math.round((i - w) * 8); const fs = fr ? ' ' + (fr % 4 === 0 ? (fr / 4) + '/2' : fr % 2 === 0 ? (fr / 2) + '/4' : fr + '/8') : ''; return `${f}′-${w}${fs}″`; };
+  // girder spacing at a support: normal to girder g at its bearing, to the foot on the next girder's tangent at its own bearing
+  function spacingAt(g, nb, sid) {
+    const b = (g.brg || []).find(x => x.support === sid), bn = (nb.brg || []).find(x => x.support === sid); if (!b || !bn) return null;
+    const p0 = g.P.at(b.u), pB = nb.P.at(bn.u), tB = nb.P.tan(bn.u), s0 = (p0[0] - pB[0]) * tB[0] + (p0[1] - pB[1]) * tB[1];
+    const p1 = [pB[0] + tB[0] * s0, pB[1] + tB[1] * s0]; return { p0, p1, d: Math.hypot(p1[0] - p0[0], p1[1] - p0[1]), u: b.u };
+  }
+  // stations along a girder that the dimension chain stops at: bearings and cross-frame ends
+  function chainPts(F, g) {
+    const us = new Set((g.brg || []).map(b => +b.u.toFixed(4)));
+    F.crossframes.forEach(x => { if (x.gA === g.id) us.add(+x.uA.toFixed(4)); if (x.gB === g.id) us.add(+x.uB.toFixed(4)); });
+    return [...us].sort((a, b) => a - b);
+  }
+  // "25′-0″, 6 @ 23′-0″, 26′-0 7/8″"
+  const runs = ds => { const out = []; ds.forEach(d => { const t = fi(d), l = out[out.length - 1]; if (l && l.t === t) l.n++; else out.push({ t, n: 1 }); }); return out.map(r => (r.n > 1 ? r.n + ' @ ' : '') + r.t).join(', '); };
+
   // ---------- figures ----------
-  function planFigure(Fl, F, XD) {
-    const gs = F.girders, pts = [];
-    gs.forEach(g => { for (let i = 0; i <= 40; i++) pts.push(g.P.at(g.L * i / 40)); });
-    let x0 = Math.min(...pts.map(p => p[0])), x1 = Math.max(...pts.map(p => p[0])), y0 = Math.min(...pts.map(p => p[1])), y1 = Math.max(...pts.map(p => p[1]));
-    const pad = 0.04 * Math.max(x1 - x0, y1 - y0); x0 -= pad; x1 += pad; y0 -= pad; y1 += pad;
-    const W = Fl.W, sc = Math.min((W - 20) / (x1 - x0), 250 / (y1 - y0)), H = (y1 - y0) * sc + 34;
+  // the framing plan to scale, with dimensions along the fascia girders (cross-frame spacings, spans, skews) and the girder
+  // spacings at the supports that end each panel. A long bridge is drawn in panels of whole spans so the dimensions stay legible
+  function planFigure(Fl, F, XD, PW) {
+    const gs = F.girders, ord = F.order.map(id => gs.find(g => g.id === id)).filter(Boolean);
     const over = new Set(XD ? XD.rows.filter(r => r.check && r.check.ratio > 1 + 1e-9).map(r => r.id) : []);
-    Fl.box(H + 14, (d, bx, by, bw) => {
-      const ox = bx + (bw - (x1 - x0) * sc) / 2, X = p => ox + (p[0] - x0) * sc, Y = p => by + 6 + (y1 - p[1]) * sc;
-      F.crossframes.forEach(c => d.line(X(c.pA), Y(c.pA), X(c.pB), Y(c.pB), { w: over.has(c.id) ? 1.1 : 0.45, color: over.has(c.id) ? RED : c.tag === 'support' ? [0.45, 0.30, 0.55] : [0.55, 0.58, 0.62] }));
-      (F.members || []).forEach(m => { if (m.pA && m.pB) d.line(X(m.pA), Y(m.pA), X(m.pB), Y(m.pB), { w: 0.6, color: [0.62, 0.40, 0.04], dash: [2, 1.5] }); });
-      gs.forEach(g => { const q = []; for (let i = 0; i <= 60; i++) q.push(g.P.at(g.L * i / 60)); d.poly(q.map(p => [X(p), Y(p)]), { w: 1.3, color: [0.12, 0.37, 0.55] });
-        const e = g.P.at(0); d.text(X(e) - 14, Y(e) + 2.5, g.id, { font: 'B', size: 6.5, color: [0.12, 0.37, 0.55] });
-        (g.brg || []).forEach(b => { const p = g.P.at(b.u); d.poly([[X(p), Y(p) - 2.6], [X(p) - 2.6, Y(p) + 2], [X(p) + 2.6, Y(p) + 2]], { fill: [0.25, 0.27, 0.3], close: true }); }); });
-      F.supports.forEach(s => { const bs = gs.flatMap(g => (g.brg || []).filter(b => b.support === s.id).map(b => g.P.at(b.u))); if (bs.length < 2) return;
-        const a = bs.reduce((p, q) => (q[1] > p[1] ? q : p)), b = bs.reduce((p, q) => (q[1] < p[1] ? q : p)); d.line(X(a), Y(a) - 6, X(b), Y(b) + 6, { w: 0.5, color: [0.3, 0.32, 0.35], dash: [5, 2, 1, 2] });
-        d.text(X(a) - 10, Y(a) - 9, s.id, { size: 6.2, color: [0.36, 0.40, 0.44] }); });
-      d.text(bx, by + H + 10, 'Framing plan to scale. Blue: girders (labels at their start); grey: intermediate cross-frames; purple: frames on support lines' + (over.size ? '; red: a member over 1.0' : '') + '; triangles: bearings.', { size: 6.8, color: [0.36, 0.40, 0.44] });
+    const FS = 5.6, tw = (t, s) => PW.textWidth(t, 'R', s || FS), DIM = [0.38, 0.41, 0.45], SUP = [0.24, 0.36, 0.62];
+    const g0 = ord.find(g => (g.brg || []).length > 1), sids = g0 ? g0.brg.map(b => b.support) : [], nSp = Math.max(1, sids.length - 1);
+    const fas = ord.length > 1 ? [[ord[0], ord[1]], [ord[ord.length - 1], ord[ord.length - 2]]] : [];
+    const range = (g, k0, k1) => { const at = sid => { const b = (g.brg || []).find(x => x.support === sid); return b ? b.u : null; };
+      const lo = k0 === 0 || !g0 ? 0 : at(sids[k0]), hi = !g0 || k1 >= nSp - 1 ? g.L : at(sids[k1 + 1]);
+      return [lo == null ? 0 : lo, hi == null ? g.L : hi]; };
+    const MX = 64, MY = 36, HMAX = 230, avail = Fl.W - 2 * MX;
+    const layout = (k0, k1) => {
+      const pts = []; gs.forEach(g => { const [a, b] = range(g, k0, k1); for (let i = 0; i <= 40; i++) pts.push(g.P.at(a + (b - a) * i / 40)); });
+      const x0 = Math.min(...pts.map(p => p[0])), x1 = Math.max(...pts.map(p => p[0])), y0 = Math.min(...pts.map(p => p[1])), y1 = Math.max(...pts.map(p => p[1]));
+      const sc = Math.min(avail / Math.max(1, x1 - x0), HMAX / Math.max(1, y1 - y0));
+      // legible when every fascia cross-frame spacing in the panel carries its text, at the smaller size if need be
+      let ok = true; fas.forEach(([g]) => { const [a, b] = range(g, k0, k1), p = chainPts(F, g).filter(u => u >= a - 1e-6 && u <= b + 1e-6); p.slice(1).forEach((u, i) => { if ((u - p[i]) * sc < tw(fi(u - p[i]), 4.8) + 3) ok = false; }); });
+      return { k0, k1, x0, x1, y0, y1, sc, ok };
+    };
+    const panels = []; let k = 0;
+    const whole = layout(0, nSp - 1);
+    if (whole.ok || nSp === 1) panels.push(whole);
+    else while (k < nSp) { let best = layout(k, k); for (let j = k + 1; j < nSp; j++) { const L = layout(k, j); if (!L.ok) break; best = L; } panels.push(best); k = best.k1 + 1; }
+
+    const cap = PW.wrapWords('Framing plan to scale' + (panels.length > 1 ? ', in panels by span' : '') + '. Blue: girders; grey: intermediate cross-frames; purple: frames on support lines' + (over.size ? '; red: a member over 1.0' : '') + '; triangles: bearings. Dimensions along the fascia girders between bearings and cross-frames; girder spacings normal to the girder at the bearing.', 'R', 6.4, Fl.W);
+    panels.forEach((P, pi) => {
+      const H = (P.y1 - P.y0) * P.sc + 2 * MY, last = pi === panels.length - 1;
+      Fl.box(H + (last ? 6 + cap.length * 8 : 8), (d, bx, by, bw) => {
+        const ox = bx + (bw - (P.x1 - P.x0) * P.sc) / 2, X = p => ox + (p[0] - P.x0) * P.sc, Y = p => by + MY + (P.y1 - p[1]) * P.sc, S = p => [X(p), Y(p)];
+        const inG = (g, u) => { const [a, b] = range(g, P.k0, P.k1); return u >= a - 1e-6 && u <= b + 1e-6; };
+        const gid = id => gs.find(g => g.id === id);
+        if (panels.length > 1) d.text(bx, by + 8, 'Span' + (P.k1 > P.k0 ? 's ' + (P.k0 + 1) + '–' + (P.k1 + 1) : ' ' + (P.k0 + 1)), { font: 'B', size: 7, color: [0.36, 0.40, 0.44] });
+        F.crossframes.forEach(c => { if (!inG(gid(c.gA), c.uA) || !inG(gid(c.gB), c.uB)) return; d.line(X(c.pA), Y(c.pA), X(c.pB), Y(c.pB), { w: over.has(c.id) ? 1.1 : 0.45, color: over.has(c.id) ? RED : c.tag === 'support' ? [0.45, 0.30, 0.55] : [0.55, 0.58, 0.62] }); });
+        (F.members || []).forEach(m => { if (m.pA && m.pB && (!gid(m.gA) || inG(gid(m.gA), m.uA))) d.line(X(m.pA), Y(m.pA), X(m.pB), Y(m.pB), { w: 0.6, color: [0.62, 0.40, 0.04], dash: [2, 1.5] }); });
+        gs.forEach(g => { const [a, b] = range(g, P.k0, P.k1), q = []; for (let i = 0; i <= 60; i++) q.push(g.P.at(a + (b - a) * i / 60)); d.poly(q.map(S), { w: 1.3, color: [0.12, 0.37, 0.55] });
+          const e = g.P.at(a), t = g.P.tan(a), sx = -t[0], sy = t[1], sn = Math.hypot(sx, sy) || 1; d.text(X(e) + sx / sn * 9 - PW.textWidth(g.id, 'B', 6.5) / 2, Y(e) + sy / sn * 9 + 2.3, g.id, { font: 'B', size: 6.5, color: [0.12, 0.37, 0.55] });
+          (g.brg || []).forEach(br => { if (!inG(g, br.u)) return; const p = g.P.at(br.u); d.poly([[X(p), Y(p) - 2.6], [X(p) - 2.6, Y(p) + 2], [X(p) + 2.6, Y(p) + 2]], { fill: [0.25, 0.27, 0.3], close: true }); }); });
+        F.supports.forEach(s => { const bs = gs.flatMap(g => (g.brg || []).filter(b => b.support === s.id && inG(g, b.u)).map(b => g.P.at(b.u))); if (bs.length < 2) return;
+          const a = bs.reduce((p, q) => (q[1] > p[1] ? q : p)), b = bs.reduce((p, q) => (q[1] < p[1] ? q : p)); d.line(X(a), Y(a) - 4, X(b), Y(b) + 4, { w: 0.5, color: [0.3, 0.32, 0.35], dash: [5, 2, 1, 2] });
+          d.text(X(a) + 3, Y(a) - 5, s.id, { size: 5.8, color: SUP }); });
+
+        // --- dimensions (page coordinates, y down)
+        const ptxt = (A, B, n, txt, fb) => { // text of a dimension between A and B on its outer side n; fb: level text beside it when short
+          const L = Math.hypot(B[0] - A[0], B[1] - A[1]); if (L < 1) return;
+          const ux = (B[0] - A[0]) / L, uy = (B[1] - A[1]) / L, flip = ux < -1e-9 || (Math.abs(ux) < 1e-9 && uy > 0), dx = flip ? -ux : ux, dy = flip ? -uy : uy;
+          const fs = L > tw(txt) + 4 ? FS : L > tw(txt, 4.8) + 3 ? 4.8 : 0, m = [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2];
+          if (fs) { const w = tw(txt, fs), upx = dy, upy = -dx, out = n[0] * upx + n[1] * upy > 0, off = out ? 1.6 : 1.6 + fs * 0.72;
+            d.text(m[0] + n[0] * off - dx * w / 2, m[1] + n[1] * off - dy * w / 2, txt, { size: fs, color: [0.15, 0.17, 0.2], rot: Math.atan2(dy, dx) * 180 / Math.PI }); }
+          else if (fb) { const w = tw(txt); if (Math.abs(n[0]) >= Math.abs(n[1])) d.text(n[0] < 0 ? m[0] - 3 - w : m[0] + 3, m[1] + 2, txt, { size: FS, color: [0.15, 0.17, 0.2] }); else d.text(m[0] - w / 2, n[1] < 0 ? m[1] - 3 : m[1] + 7, txt, { size: FS, color: [0.15, 0.17, 0.2] }); } };
+        const tick = (Q, t, n) => d.line(Q[0] - 2 * (t[0] + n[0]), Q[1] - 2 * (t[1] + n[1]), Q[0] + 2 * (t[0] + n[0]), Q[1] + 2 * (t[1] + n[1]), { w: 0.5, color: DIM });
+        // outward page normal of fascia girder g at u (away from its neighbor)
+        const outN = (g, u, nb) => { const t = g.P.tan(u); let nx = t[1], ny = t[0]; const n = Math.hypot(nx, ny) || 1; nx /= n; ny /= n; // page tangent (t0, -t1), normal (t1, t0)
+          const p = S(g.P.at(u)), c = S(nb.P.at(Math.min(nb.L, Math.max(0, u)))); if ((c[0] - p[0]) * nx + (c[1] - p[1]) * ny > 0) { nx = -nx; ny = -ny; } return [nx, ny]; };
+        const along = (g, nb, u0, u1, off, txt) => {
+          const N = Math.max(1, Math.min(40, Math.ceil(Math.abs(u1 - u0) * P.sc / 12))), Q = [];
+          for (let i = 0; i <= N; i++) { const u = u0 + (u1 - u0) * i / N, n = outN(g, u, nb), p = S(g.P.at(u)); Q.push([p[0] + n[0] * off, p[1] + n[1] * off]); }
+          d.poly(Q, { w: 0.4, color: DIM });
+          [[u0, Q[0]], [u1, Q[N]]].forEach(([u, q]) => { const n = outN(g, u, nb), p = S(g.P.at(u)), t = [-n[1], n[0]]; d.line(p[0] + n[0] * 1.5, p[1] + n[1] * 1.5, q[0] + n[0] * 1.5, q[1] + n[1] * 1.5, { w: 0.25, color: DIM }); tick(q, t, n); });
+          const h = Math.floor(N / 2), a = Q[h], b = Q[Math.min(N, h + 1)], um = (u0 + u1) / 2, nm = outN(g, um, nb);
+          if (N === 1) ptxt(Q[0], Q[1], nm, txt); else { const L = Q.slice(1).reduce((s, q, i) => s + Math.hypot(q[0] - Q[i][0], q[1] - Q[i][1]), 0), ux = (b[0] - a[0]), uy = (b[1] - a[1]), l = Math.hypot(ux, uy) || 1, c = N % 2 ? [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] : a;
+            ptxt([c[0] - ux / l * L / 2, c[1] - uy / l * L / 2], [c[0] + ux / l * L / 2, c[1] + uy / l * L / 2], nm, txt); } };
+        fas.forEach(([g, nb]) => {
+          const [a, b] = range(g, P.k0, P.k1), pts = chainPts(F, g).filter(u => u >= a - 1e-6 && u <= b + 1e-6);
+          pts.slice(1).forEach((u, i) => along(g, nb, pts[i], u, 9, fi(u - pts[i])));
+          (g.brg || []).forEach((br, i) => { if (!i) return; const p = g.brg[i - 1]; if (inG(g, p.u) && inG(g, br.u)) along(g, nb, p.u, br.u, 19, 'Span ' + i + ': ' + fi(br.u - p.u)); });
+          (g.brg || []).forEach(br => { if (!inG(g, br.u)) return; const n = outN(g, br.u, nb), p = S(g.P.at(br.u)), sk = +br.skew || 0, t = Math.abs(sk) < 0.005 ? 'square' : 'skew ' + (+Math.abs(sk).toFixed(2)) + '°';
+            d.text(p[0] + n[0] * 29 - tw(t) / 2, p[1] + n[1] * 29 + 2, t, { size: FS, color: SUP }); });
+        });
+        // girder spacings at the supports that bound the panel, set out past the girder ends
+        [[sids[P.k0], -1], [sids[P.k1 + 1], 1]].forEach(([sid, sg]) => { if (sid == null) return;
+          ord.slice(0, -1).forEach((g, i) => { const r = spacingAt(g, ord[i + 1], sid); if (!r) return;
+            const t = g.P.tan(r.u), A = S(r.p0), C = S(r.p1), v = [t[0] * sg, -t[1] * sg], vn = Math.hypot(v[0], v[1]) || 1, o = [v[0] / vn * (sg < 0 ? 26 : 12), v[1] / vn * (sg < 0 ? 26 : 12)], nv = [v[0] / vn, v[1] / vn];
+            const A2 = [A[0] + o[0], A[1] + o[1]], C2 = [C[0] + o[0], C[1] + o[1]], L = Math.hypot(C2[0] - A2[0], C2[1] - A2[1]), tt = L > 0 ? [(C2[0] - A2[0]) / L, (C2[1] - A2[1]) / L] : [0, 1];
+            d.line(A[0] + nv[0] * 2, A[1] + nv[1] * 2, A2[0] + nv[0] * 1.5, A2[1] + nv[1] * 1.5, { w: 0.25, color: DIM }); d.line(C[0] + nv[0] * 2, C[1] + nv[1] * 2, C2[0] + nv[0] * 1.5, C2[1] + nv[1] * 1.5, { w: 0.25, color: DIM });
+            d.line(A2[0], A2[1], C2[0], C2[1], { w: 0.4, color: DIM }); tick(A2, tt, nv); tick(C2, tt, nv); ptxt(A2, C2, nv, fi(r.d), true); }); });
+        if (last) cap.forEach((ln, i) => d.text(bx, by + H + 8 + i * 8, ln, { size: 6.4, color: [0.36, 0.40, 0.44] }));
+      });
     });
+  }
+  // the framing dimensions as tables: spans, girder spacings and skews at the supports, cross-frame spacings along the fascias
+  function dimTables(Fl, F) {
+    const ord = F.order.map(id => F.girders.find(g => g.id === id)).filter(Boolean); if (!ord.length) return;
+    const nS = Math.max(...ord.map(g => Math.max(0, (g.brg || []).length - 1)));
+    if (nS > 0) { Fl.h3('Spans along each girder, bearing to bearing');
+      Fl.table([{ h: 'Girder', w: 0.8 }].concat(Array.from({ length: nS }, (_, i) => ({ h: 'Span ' + (i + 1), w: 1, a: 'r' }))).concat([{ h: 'Girder length', w: 1, a: 'r' }]),
+        ord.map(g => [g.id].concat(Array.from({ length: nS }, (_, i) => (g.brg && g.brg[i + 1] ? fi(g.brg[i + 1].u - g.brg[i].u) : '—'))).concat([fi(g.L)])), { size: 7.4 }); }
+    if (ord.length > 1) { Fl.h3('Girder spacing at the supports, normal to the girder at its bearing');
+      Fl.table([{ h: 'Support', w: 1.1 }, { h: 'Skew', w: 0.7, a: 'r' }].concat(ord.slice(0, -1).map((g, i) => ({ h: g.id + '–' + ord[i + 1].id, w: 1, a: 'r' }))),
+        F.supports.map(s => [s.id, (() => { const b = ord.flatMap(g => g.brg || []).find(b => b.support === s.id), v = b ? +b.skew || 0 : +s.skew || 0; return Math.abs(v) < 0.005 ? 'square' : fx(Math.abs(v), 2) + '°'; })()]
+          .concat(ord.slice(0, -1).map((g, i) => { const r = spacingAt(g, ord[i + 1], s.id); return r ? fi(r.d) : '—'; }))), { size: 7.4 });
+      Fl.h3('Cross-frame spacings along the fascia girders');
+      const rows = [];
+      [ord[0], ord[ord.length - 1]].forEach(g => { const pts = chainPts(F, g), br = g.brg || [];
+        br.slice(1).forEach((b, i) => { const a = br[i].u, p = pts.filter(u => u >= a - 1e-6 && u <= b.u + 1e-6); rows.push([g.id, 'Span ' + (i + 1), String(Math.max(0, p.length - 2)), runs(p.slice(1).map((u, j) => u - p[j]))]); }); });
+      Fl.table([{ h: 'Girder', w: 0.7 }, { h: 'Span', w: 0.7 }, { h: 'Frames between bearings', w: 1, a: 'r' }, { h: 'Spacings from the first bearing, along the girder', w: 5.2 }], rows, { size: 7.4 }); }
   }
 
   // ---------- girder worksheet: the Steel Line Girder report's demand and resistance derivations (design: no rating lines) ----------
@@ -6650,7 +6748,8 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
 
     // ---- framing plan and description
     Fl.need(180); Fl.h2('Framing');
-    planFigure(Fl, F, XD);
+    planFigure(Fl, F, XD, W);
+    dimTables(Fl, F);
     const cf = R.cf || {}, dk = A.deck || {}, ld = A.loads || {}, op = A.options || {};
     const memTxt = q => { if (!q) return '—'; const s = G.memSection ? G.memSection(q) : null; return s && s.kind !== 'A' ? shp(s.label) + ', A ' + fn(s.A, 2) + ' in²' : (+q.A || 0) + ' in² (area only)'; };
     const endP = G.frameProps ? G.frameProps(cf, true) : cf;
@@ -6663,7 +6762,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
       ['Deck', fn(+dk.ts, 2) + ' in. slab, ' + fn(+dk.haunch, 2) + ' in. haunch, f′c ' + fn(+dk.fc, 1) + ' ksi, overhangs ' + fn(+dk.ohL, 2) + ' / ' + fn(+dk.ohR, 2) + ' ft, n = ' + fn(R.n, 2) + ' (3n = ' + fn(R.n3, 2) + ')'],
       ['DC2', (ld.dc2 || []).map(q => q.name + ' ' + fn(+q.w, 3) + ' k/ft').join('; ') || 'none'], ['DW', fn(+ld.dw, 1) + ' psf'],
       ['Lack of fit (EL)', R.fit ? R.fit + ', ±4% band on the forcing' : 'not included'],
-      ['Live load', !LL ? 'not run' : (LL.ped ? 'pedestrian bridge (Guide Spec): 90 psf over the deck' + (LL.ped.W > 0 ? ' or the H' + (LL.ped.W / 2) + ' maintenance vehicle' : ', no vehicle') + ', no fatigue truck, deflection span / 360' : 'HL-93, ' + LL.NL + ' design lanes on a ' + fx(LL.W, 1) + ' ft roadway' + (LL.varies ? ' (narrowest ' + fx(LL.wMin, 1) + ' ft)' : '')) + ', influence surfaces' + (LL.permit ? '; permit trucks (' + LL.permit.vehicles.map(v => v.name).join(', ') + ', ' + (LL.permit.single ? 'crossing alone' : 'with traffic') + ') under Strength II at ' + fx(LL.permit.gDesign, 2) : '')]];
+      ['Live load', !LL ? 'not run' : (LL.ped ? 'pedestrian bridge (Guide Spec): 90 psf over the deck' + (LL.ped.W > 0 ? ' or the H' + (LL.ped.W / 2) + ' maintenance vehicle' : ', no vehicle') + ', no fatigue truck, deflection span / 360' : 'HL-93, ' + LL.NL + ' design lane' + (LL.NL === 1 ? '' : 's') + ' on a ' + fx(LL.W, 1) + ' ft roadway' + (LL.varies ? ' (narrowest ' + fx(LL.wMin, 1) + ' ft)' : '')) + ', influence surfaces' + (LL.permit ? '; permit trucks (' + LL.permit.vehicles.map(v => v.name).join(', ') + ', ' + (LL.permit.single ? 'crossing alone' : 'with traffic') + ') under Strength II at ' + fx(LL.permit.gDesign, 2) : '')]];
     Fl.kv(kvs, { cols: 1, kw: 130 });
 
     // ---- controlling worksheets
@@ -7804,7 +7903,9 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
   }
   function fit() {
     if (!F || F.fatal) return; const b = bbox(), w = plan.clientWidth, h = plan.clientHeight;
-    const s = Math.min((w - 70) / Math.max(1, b.x1 - b.x0), (h - 70) / Math.max(1, b.y1 - b.y0));
+    // room around the framing for the dimensions (spacings past the ends, chains and skews outside the fascias) when shown
+    const m = $('#showDim') && $('#showDim').checked ? 200 : 70;
+    const s = Math.min((w - m) / Math.max(1, b.x1 - b.x0), (h - m) / Math.max(1, b.y1 - b.y0));
     view = { cx: (b.x0 + b.x1) / 2, cy: (b.y0 + b.y1) / 2, s };
   }
   const pr = p => [plan.clientWidth / 2 + (p[0] - view.cx) * view.s, plan.clientHeight / 2 - (p[1] - view.cy) * view.s];
@@ -7854,15 +7955,19 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
   function planDims() {
     const ord = F.order.map(id => F.girders.find(g => g.id === id)); if (ord.length < 2) return '';
     const fi = v => { const t = Math.round(Math.abs(v) * 12 * 8) / 8, f = Math.floor(t / 12 + 1e-9), i = t - 12 * f, w = Math.floor(i + 1e-9), fr = Math.round((i - w) * 8); const fs = fr ? ' ' + (fr % 4 === 0 ? (fr / 4) + '/2' : fr % 2 === 0 ? (fr / 2) + '/4' : fr + '/8') : ''; return `${f}′-${w}${fs}″`; };
-    const col = 'var(--muted)', T = (x, y, ang, s, anchor) => `<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" font-size="10" fill="var(--ink)" font-family="var(--f-mono)" text-anchor="${anchor || 'middle'}" transform="rotate(${ang.toFixed(1)} ${x.toFixed(1)} ${y.toFixed(1)})" paint-order="stroke" stroke="var(--surface)" stroke-width="3">${s}</text>`;
+    const col = 'var(--muted)', T = (x, y, ang, s, anchor, fs) => `<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" font-size="${fs || 10}" fill="var(--ink)" font-family="var(--f-mono)" text-anchor="${anchor || 'middle'}" transform="rotate(${ang.toFixed(1)} ${x.toFixed(1)} ${y.toFixed(1)})" paint-order="stroke" stroke="var(--surface)" stroke-width="3">${s}</text>`;
     const up = a => (a > 90 ? a - 180 : a < -90 ? a + 180 : a);
     // one dimension between screen points a, b on a line offset by vector o (px), text above it
-    const dim = (a, b, o, txt, ext) => {
+    const dim = (a, b, o, txt, ext, fb) => {
       const A = [a[0] + o[0], a[1] + o[1]], B = [b[0] + o[0], b[1] + o[1]], L = Math.hypot(B[0] - A[0], B[1] - A[1]); if (L < 2) return '';
       const ux = (B[0] - A[0]) / L, uy = (B[1] - A[1]) / L, on = Math.hypot(o[0], o[1]) || 1, nx = o[0] / on, ny = o[1] / on, tick = (P) => `<line x1="${(P[0] - 3.5 * (ux + nx)).toFixed(1)}" y1="${(P[1] - 3.5 * (uy + ny)).toFixed(1)}" x2="${(P[0] + 3.5 * (ux + nx)).toFixed(1)}" y2="${(P[1] + 3.5 * (uy + ny)).toFixed(1)}" stroke="${col}" stroke-width="1"/>`;
       let s = `<line x1="${A[0].toFixed(1)}" y1="${A[1].toFixed(1)}" x2="${B[0].toFixed(1)}" y2="${B[1].toFixed(1)}" stroke="${col}" stroke-width=".8"/>` + tick(A) + tick(B);
       if (ext) s += [[a, A], [b, B]].map(([p, q]) => `<line x1="${(p[0] + nx * 3).toFixed(1)}" y1="${(p[1] + ny * 3).toFixed(1)}" x2="${(q[0] + nx * 3).toFixed(1)}" y2="${(q[1] + ny * 3).toFixed(1)}" stroke="${col}" stroke-width=".5" opacity=".7"/>`).join('');
-      if (L > txt.length * 6.2 + 6) { const m = [(A[0] + B[0]) / 2 + nx * 4, (A[1] + B[1]) / 2 + ny * 4 + (ny > 0 ? 7 : 0)], ang = up(Math.atan2(uy, ux) * 180 / Math.PI); s += T(m[0], m[1], ang, txt); }
+      const fs = L > txt.length * 6.2 + 6 ? 10 : L > txt.length * 5.1 + 3 ? 8.2 : 0; // smaller text before giving up on the line
+      if (fs) { const m = [(A[0] + B[0]) / 2 + nx * 4, (A[1] + B[1]) / 2 + ny * 4 + (ny > 0 ? 7 : 0)], ang = up(Math.atan2(uy, ux) * 180 / Math.PI); s += T(m[0], m[1], ang, txt, null, fs); }
+      // too short to carry its text along it: level text beside the dimension line, on its outer side
+      else if (fb) { const m = [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2];
+        s += Math.abs(nx) >= Math.abs(ny) ? T(m[0] + nx * 5, m[1] + 3.5, 0, txt, nx < 0 ? 'end' : 'start') : T(m[0], m[1] + (ny < 0 ? -5 : 12), 0, txt); }
       return s;
     };
     let h = '';
@@ -7881,8 +7986,9 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
       let s = `<polyline points="${P.map(q => q[0].toFixed(1) + ',' + q[1].toFixed(1)).join(' ')}" fill="none" stroke="${col}" stroke-width=".8"/>` + tick(P[0], n0) + tick(P[N], n1)
         + [[a, P[0], n0], [b, P[N], n1]].map(([p, q, n]) => `<line x1="${(p[0] + n[0] * 3).toFixed(1)}" y1="${(p[1] + n[1] * 3).toFixed(1)}" x2="${q[0].toFixed(1)}" y2="${q[1].toFixed(1)}" stroke="${col}" stroke-width=".5" opacity=".7"/>`).join('');
       let len = 0; for (let i = 1; i <= N; i++) len += Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]);
-      if (len > txt.length * 6.2 + 6) { const um = (u0 + u1) / 2, nm = outN(g, um, nb), pm = pr(g.P.at(um)), q0 = P[Math.floor(N / 2)], q1 = P[Math.ceil(N / 2) === Math.floor(N / 2) ? Math.min(N, Math.floor(N / 2) + 1) : Math.ceil(N / 2)];
-        const ang = up(Math.atan2(q1[1] - q0[1], q1[0] - q0[0]) * 180 / Math.PI), m = [pm[0] + nm[0] * (off + 4), pm[1] + nm[1] * (off + 4) + (nm[1] > 0 ? 7 : 0)]; s += T(m[0], m[1], ang, txt); }
+      const fs = len > txt.length * 6.2 + 6 ? 10 : len > txt.length * 5.1 + 3 ? 8.2 : 0;
+      if (fs) { const um = (u0 + u1) / 2, nm = outN(g, um, nb), pm = pr(g.P.at(um)), q0 = P[Math.floor(N / 2)], q1 = P[Math.ceil(N / 2) === Math.floor(N / 2) ? Math.min(N, Math.floor(N / 2) + 1) : Math.ceil(N / 2)];
+        const ang = up(Math.atan2(q1[1] - q0[1], q1[0] - q0[0]) * 180 / Math.PI), m = [pm[0] + nm[0] * (off + 4), pm[1] + nm[1] * (off + 4) + (nm[1] > 0 ? 7 : 0)]; s += T(m[0], m[1], ang, txt, null, fs); }
       return s;
     };
     [[ord[0], ord[1]], [ord[ord.length - 1], ord[ord.length - 2]]].forEach(([g, nb]) => {
@@ -7906,7 +8012,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
         const t = g.P.tan(b.u), p0 = g.P.at(b.u), pB = nb.P.at(bn.u), tB = nb.P.tan(bn.u), s0 = (p0[0] - pB[0]) * tB[0] + (p0[1] - pB[1]) * tB[1];
         const p1 = [pB[0] + tB[0] * s0, pB[1] + tB[1] * s0], dist = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
         const a = pr(p0), c = pr(p1), s = e === 0 ? -1 : 1, tt = pr([p0[0] + t[0] * s, p0[1] + t[1] * s]), ox = tt[0] - a[0], oy = tt[1] - a[1], on = Math.hypot(ox, oy) || 1;
-        h += dim(a, c, [ox / on * (e === 0 ? 50 : 30), oy / on * (e === 0 ? 50 : 30)], fi(dist), true); // past the girder names at the start
+        h += dim(a, c, [ox / on * (e === 0 ? 50 : 30), oy / on * (e === 0 ? 50 : 30)], fi(dist), true, true); // past the girder names at the start
       });
     });
     return h;
@@ -7936,7 +8042,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
   $('#zOut').onclick = () => zoomAt(plan.clientWidth / 2, plan.clientHeight / 2, 1 / 1.4);
   $('#zFit').onclick = () => { fit(); drawPlan(); };
   let raf = 0; const schedule = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; drawPlan(); }); };
-  $('#showLbl').onchange = drawPlan; $('#showXfId').onchange = drawPlan;
+  $('#showLbl').onchange = drawPlan; $('#showXfId').onchange = drawPlan; if ($('#showDim')) $('#showDim').onchange = () => { fit(); drawPlan(); };
   new ResizeObserver(() => { if (F && !F.fatal) { fit(); drawPlan(); } }).observe(plan);
 
   function hover(e) {
