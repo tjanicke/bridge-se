@@ -7203,10 +7203,17 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     } else {
       // live load test cases: the HL-93 design truck (8, 32, 32 kip at 14 ft), middle axle at mid-span, wheel lines 6 ft apart:
       // centered on an interior girder; on an exterior girder, one wheel line over it and the other 6 ft inside
+      // on a pedestrian bridge (Guide Spec), the maintenance vehicle instead (H5 or H10 by the clear width: 0.2W and 0.8W axles
+      // 14 ft apart, the heavy axle at mid-span), and the pedestrian load over the deck between the railings
+      const ll = (A && A.ll) || {}, ped = ll.design === 'ped', cvn = v => (v === '' || v == null || !isFinite(+v) ? null : +v);
+      const edge = (k, oh) => { const c = cvn(ll[k]); return Math.min(oh, c != null ? c : num(R.loads.dwEdge) || 0); };
+      let veh = null;
+      if (ped && !ll.noVehicle) { let clear = cvn(ll.clear); if (clear == null) { try { clear = G.llDeckGrid(R, 2.5, { L: cvn(ll.curbL), R: cvn(ll.curbR) }).wMax; } catch (e) { clear = 0; } } veh = clear < 7 ? null : clear <= 10 ? 'H5' : 'H10'; }
+      const axles = ped ? (veh ? (W => [[-14, 0.2 * W], [0, 0.8 * W]])(veh === 'H5' ? 10 : 20) : []) : [[-14, 8], [0, 32], [14, 32]];
       const spans = segs.filter(q => q.s >= 1 && q.s <= gird(IDS[0]).brg.length - 1);
-      spans.forEach((q, sn) => IDS.forEach((g, k) => {
-        const c = { name: 'TR_S' + (sn + 1) + '_' + g, joints: [] }, cu = cuts(g), Ls = cu[q.s + 1] - cu[q.s];
-        [[-14, 8], [0, 32], [14, 32]].forEach(([d, P]) => { const u = cu[q.s] + Ls / 2 + d; const st = nearSt(g, u); let i = st.i; const ui = GJ[g][i].u; if (ui > u && i > 0) i--; const i2 = Math.min(ST.length - 1, i + 1);
+      if (axles.length) spans.forEach((q, sn) => IDS.forEach((g, k) => {
+        const c = { name: (ped ? veh : 'TR') + '_S' + (sn + 1) + '_' + g, joints: [] }, cu = cuts(g), Ls = cu[q.s + 1] - cu[q.s];
+        axles.forEach(([d, P]) => { const u = cu[q.s] + Ls / 2 + d; const st = nearSt(g, u); let i = st.i; const ui = GJ[g][i].u; if (ui > u && i > 0) i--; const i2 = Math.min(ST.length - 1, i + 1);
           const tx = i2 === i ? 0 : Math.max(0, Math.min(1, (u - GJ[g][i].u) / (GJ[g][i2].u - GJ[g][i].u)));
           const bayW = kk => { const a = GJ[IDS[kk]][i].p, b = GJ[IDS[kk + 1]][i].p; return Math.hypot(b[0] - a[0], b[1] - a[1]); };
           const wl = k === 0 && nG > 1 ? [{ k: 0, r: 0 }, { k: 0, r: 6 / bayW(0) }] : k === nG - 1 && nG > 1 ? [{ k: nG - 2, r: 1 - 6 / bayW(nG - 2) }, { k: nG - 2, r: 1 }]
@@ -7214,6 +7221,9 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
           wl.forEach(sp => c.joints.push(...deckLoad(i, tx, sp, P / 2))); });
         CASES.push(c); }));
       CASES.push({ name: 'UNI_0.1KSF', joints: [], area: 0.1 });
+      if (ped) { const c = { name: 'PED_90PSF', joints: [], area: 0.09 };
+        [['L', ohL, edge('curbL', ohL)], ['R', ohR, edge('curbR', ohR)]].forEach(([side, oh, e]) => { if (oh > 0.1 && e > 0.01) c.joints.push(...deckLine({ side, e: Math.max(0, oh - e / 2) }, -0.09 * e)); });
+        CASES.push(c); }
     }
     const deckShells = SH.map((s, k) => (s.part === 'deck' ? k + 1 : 0)).filter(Boolean);
     return { errs, warns, which, nMod, J, SH, FR, BODY, REST, CASES, shSec: [...shSec.entries()], deckShells, XF, BRG, xfA, ST, LVS: LVS.length, stiffened: stiffAt.size, deckE: 29000 / nMod, GJ, DN, IDS, TOP };
@@ -7432,9 +7442,12 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
       '    locked-in force is the CSiBridge force minus that pair\'s force (the same EA e / L, a compression while the member is held).',
       '  DC2: barriers on the deck edges at their distance in (items shared equally go on the girders, as in the grid).',
       '  DW: the deck\'s area at the wearing surface load, less a strip of the edge distance along each edge.',
-      '  TR_Sn_Gk: the HL-93 design truck (8, 32, 32 kip at 14 ft), middle axle at mid-span of span n, wheel lines 6 ft apart, centered on an',
-      '    interior girder; over an exterior girder with the other wheel line 6 ft inside. No dynamic allowance, no lane: test cases.',
-      '  UNI_0.1KSF: 0.1 ksf over the whole deck.', '',
+      ...(W.files.some(f => f.model.CASES.some(c => /^TR_S/.test(c.name))) ? ['  TR_Sn_Gk: the HL-93 design truck (8, 32, 32 kip at 14 ft), middle axle at mid-span of span n, wheel lines 6 ft apart, centered on an',
+        '    interior girder; over an exterior girder with the other wheel line 6 ft inside. No dynamic allowance, no lane: test cases.'] : []),
+      ...(M0.CASES.some(c => /^H(5|10)_S/.test(c.name)) || W.files.some(f => f.model.CASES.some(c => /^H(5|10)_S/.test(c.name))) ? ['  Hn_Sn_Gk (pedestrian bridge, instead of TR): the maintenance vehicle (H5 or H10 by the clear width; 0.2W and 0.8W axles 14 ft apart),',
+        '    the heavy axle at mid-span of span n, wheel lines 6 ft apart, placed over girder k as the trucks are. Test cases, no multiple presence.'] : []),
+      '  UNI_0.1KSF: 0.1 ksf over the whole deck.',
+      ...(W.files.some(f => f.model.CASES.some(c => c.name === 'PED_90PSF')) ? ['  PED_90PSF (pedestrian bridge): 90 psf over the deck between the railings (the roadway edges of the live load), every span loaded.'] : []), '',
       ...(W.warns.length ? ['Notes', ...W.warns.map(w => '  ' + w), ''] : []),
       'The grid and this model share their inputs, so the comparison checks the analysis, not the inputs: check the geometry, plates and',
       'loads in CSiBridge against the plans.',

@@ -624,6 +624,16 @@ guard('Steel 2D Grillage live load', () => {
     near('companion: a section cut with 2 kip/ft along the girder everywhere carries N = 2 x its edge lengths', x.Nc, 2 * L.reduce((s, q) => s + q.l, 0), 1e-9);
     near('companion: and M = -2 x the first moment of its edges about the neutral axis', x.Mc, -2 * L.reduce((s, q) => s + q.l * q.z, 0), 1e-9);
     is('companion: cuts with no shell results report no moment (not a partial one)', c1.cuts.filter(q => q.c !== cut).every(q => q.Mc == null), true);
+    // a pedestrian bridge: the maintenance vehicle in place of the HL-93 truck, and 90 psf between the railings on every span
+    const AP = JSON.parse(JSON.stringify(AT)); AP.ll = { design: 'ped', clear: 12, curbL: 1.5, curbR: 1.5 };
+    const MP = G.csiModel(F, AP, RT, 'short', {}), names = MP.CASES.map(c => c.name);
+    is('pedestrian bridge: H10 vehicles (clear width 12 ft) and no HL-93 truck', names.some(n => /^H10_S1_/.test(n)) && !names.some(n => /^TR_/.test(n)) && names.includes('PED_90PSF'), true);
+    is('pedestrian bridge: each H10 test vehicle weighs 20 kip', MP.CASES.filter(c => /^H10_/.test(c.name)).every(c => Math.abs(c.joints.reduce((s, q) => s + q.P, 0) - 20) < 1e-6), true);
+    const PJ2 = new Map(MP.J.map(j => [j.id, j])); let dA = 0; MP.SH.filter(q => q.part === 'deck').forEach(q => { const p = q.j.map(j => PJ2.get(j)), tri = (a, b, c) => Math.abs((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)) / 2; dA += tri(p[0], p[1], p[2]) + tri(p[0], p[2], p[3]); });
+    const ped = MP.CASES.find(c => c.name === 'PED_90PSF'), Ped = 0.09 * dA + ped.joints.reduce((s, q) => s + q.P, 0);
+    const mapP = G.companionMap(F, AP, RT, [{ name: 'n.xlsx', model: MP }], {}), gP = Object.values(mapP.grid.PED_90PSF.reac).reduce((s, v) => s + v, 0);
+    near('pedestrian load: the grid carries what CSiBridge is given (90 psf less the edge strips), kip', gP / Ped, 1, 0.005);
+    const Lg = F.girders.find(g => g.id === F.order[0]).L; near('pedestrian load: about 90 psf over the deck less 1.5 ft at each edge, kip', Ped / (0.09 * (dA - 3 * Lg)), 1, 0.05);
   } catch (err) { is('CSiBridge companion', err.message, 'no error'); } })();
   if (globalThis.__book) await (async () => { try {
     const { G, ctx } = globalThis.__book, txt = u => Buffer.from(u).toString('latin1');

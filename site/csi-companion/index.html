@@ -199,7 +199,7 @@ label.f input.t{width:100%}
         <li><b>Export them to Excel</b> from the table window (<i>File › Export All Tables › To Excel</i>) and save the workbook. One workbook per model, or several, both work: tables are found by name.</li>
         <li><b>Drop the map and the workbooks here.</b> Check the overview (the reaction totals must agree: they check the loads), then download the summary or the full book.</li>
       </ol>
-      <p class="hint">The shell table only needs the girder shells at the tenth points, but exporting it whole is fine: the page keeps what it needs. The truck cases are test loads (one HL-93 truck, no dynamic allowance, no lane), not design envelopes; the design envelopes stay in the grillage.</p>
+      <p class="hint">The shell table only needs the girder shells at the tenth points, but exporting it whole is fine: the page keeps what it needs. The truck cases (on a pedestrian bridge, the H5 or H10 maintenance vehicle, and PED_90PSF, 90 psf between the railings on every span) are test loads, not design envelopes; the design envelopes stay in the grillage.</p>
     </div></details>
   </aside>
   <main class="sheet">
@@ -1236,8 +1236,9 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
   // ---------- the PDF ----------
   const fx = (v, d = 1) => (v == null || !isFinite(v) ? '—' : (Math.abs(v) < 5e-13 ? 0 : v).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }));
   const rt = (a, b) => (a == null || b == null || Math.abs(b) < 1e-6 ? '—' : fx(a / b, 2));
-  const DESC = { DC1_STEEL: 'DC1, steel', DC1_DECK: 'DC1, wet deck', EL_FIT: 'EL, lack of fit', DC2: 'DC2', DW: 'DW', 'UNI_0.1KSF': '0.1 ksf over the deck' };
-  const desc = n => DESC[n] || (/^TR_S(\d+)_(.+)$/.test(n) ? n.replace(/^TR_S(\d+)_(.+)$/, 'HL-93 truck, span $1, over $2') : n);
+  const DESC = { DC1_STEEL: 'DC1, steel', DC1_DECK: 'DC1, wet deck', EL_FIT: 'EL, lack of fit', DC2: 'DC2', DW: 'DW', 'UNI_0.1KSF': '0.1 ksf over the deck', PED_90PSF: '90 psf between the railings, every span' };
+  const desc = n => DESC[n] || (/^TR_S(\d+)_(.+)$/.test(n) ? n.replace(/^TR_S(\d+)_(.+)$/, 'HL-93 truck, span $1, over $2') : /^(H5|H10)_S(\d+)_(.+)$/.test(n) ? n.replace(/^(H5|H10)_S(\d+)_(.+)$/, '$1 maintenance vehicle, span $2, over $3') : n);
+  const isVeh = n => /^(TR|H5|H10)_S/.test(n);
   const grp = f => (f.support ? 'Support frames, ' : 'Intermediate frames, ') + (/^TC/.test(f.member) ? 'top chords' : /^BC/.test(f.member) ? 'bottom chords' : 'diagonals');
   async function book(ctx) {
     const { W, map, D, C, mode } = ctx, meta = ctx.meta || {}, full = mode === 'full';
@@ -1255,7 +1256,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     Fl.y = 58; Fl.doc.text(Fl.m.l, Fl.y + 18, title, { font: 'B', size: 17, color: Fl.pal.ink }); Fl.y += 30;
     Fl.doc.text(Fl.m.l, Fl.y + 9, '3D shell model results beside the 2D grid for the same bridge, loads and cases', { size: 9, color: Fl.pal.mute }); Fl.y += 18;
     Fl.kv([['Structure number', meta.structure || ''], ['Bridge / feature', meta.bridge || ''], ['Models', map.models.map(m => m.file).join(', ')], ['Results read', D.files.map(f => f.name).join(', ')], ['Program', D.version || 'CSiBridge (version not in the exported tables)'], ['Checked by', meta.checkedBy || '']], { cols: 1, kw: 120 });
-    Fl.para('The grid and the CSiBridge model were built from the same grillage input, so differences come from the analyses, not the inputs. Member forces are axial, kip, tension positive; the EL_FIT case is reported as each member’s locked-in force (the CSiBridge force less the joint force pair that applies the lack of fit). Girder moments are integrated from the shell forces at a section cut across the girder (webs, flanges and, in the composite models, the deck out to mid-bay), about the girder’s neutral axis for that model; deflections are at the web base, downward positive, in. The truck cases are test loads (one HL-93 design truck, no dynamic allowance, no lane), not design envelopes.', { size: 8, color: Fl.pal.mute });
+    Fl.para('The grid and the CSiBridge model were built from the same grillage input, so differences come from the analyses, not the inputs. Member forces are axial, kip, tension positive; the EL_FIT case is reported as each member’s locked-in force (the CSiBridge force less the joint force pair that applies the lack of fit). Girder moments are integrated from the shell forces at a section cut across the girder (webs, flanges and, in the composite models, the deck out to mid-bay), about the girder’s neutral axis for that model; deflections are at the web base, downward positive, in. The truck and vehicle cases are test loads (one HL-93 design truck, or on a pedestrian bridge one H5 or H10 maintenance vehicle; no dynamic allowance, no lane, no multiple presence), and PED_90PSF loads every span at once: they compare how the two models carry the same loads, not design envelopes.', { size: 8, color: Fl.pal.mute });
 
     // overview
     Fl.h2('Overview by case');
@@ -1280,14 +1281,14 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
 
     // reactions
     Fl.h2('Bearing reactions, kip');
-    const rc = C.cases.filter(s => s.have).map(s => C.byCase[s.name]), dCases = rc.filter(c => !/^TR_/.test(c.name));
+    const rc = C.cases.filter(s => s.have).map(s => C.byCase[s.name]), dCases = rc.filter(c => !isVeh(c.name));
     if (dCases.length) Fl.table([{ h: 'Girder', w: 0.7 }, { h: 'Support', w: 1 }].concat(dCases.map(c => ({ h: c.name + ' CSi / grid', w: 1.25, a: 'r' }))),
       map.bearings.map((b, i) => [b.g, b.support].concat(dCases.map(c => fx(c.reac[i].csi, 1) + ' / ' + fx(c.reac[i].grid, 1)))), { size: 6.8 });
 
     // test trucks: governing members
-    const tr = rc.filter(c => /^TR_/.test(c.name));
+    const tr = rc.filter(c => isVeh(c.name));
     if (tr.length) {
-      Fl.h2('Test trucks: cross-frame members');
+      Fl.h2('Test vehicles: cross-frame members');
       Fl.para('For each truck case, the member with the largest CSiBridge force and the member with the largest grid force (kip), with the other model’s force for the same member.', { size: 7.8, color: Fl.pal.mute });
       Fl.table([{ h: 'Case', w: 1.2 }, { h: 'Largest by CSiBridge', w: 1.2 }, { h: 'CSi / grid', w: 1.1, a: 'r' }, { h: 'Largest by grid', w: 1.2 }, { h: 'CSi / grid', w: 1.1, a: 'r' }, { h: 'Reactions Σ CSi / grid', w: 1.2, a: 'r' }],
         tr.map(c => { const s = C.cases.find(q => q.name === c.name); return [c.name, s.fc ? s.fc.f.name : '—', s.fc ? fx(s.fc.csi, 1) + ' / ' + fx(s.fc.grid, 1) : '—', s.fg ? s.fg.f.name : '—', s.fg ? fx(s.fg.csi, 1) + ' / ' + fx(s.fg.grid, 1) : '—', fx(s.Rc, 1) + ' / ' + fx(s.Rg, 1)]; }), { size: 7.2 });
@@ -1295,7 +1296,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
 
     // girders: moments and deflections at tenth points, the dead cases summed by stage
     Fl.h2('Girders: moments and deflections at tenth points');
-    const pick = full ? rc : rc.filter(c => !/^TR_|^UNI/.test(c.name));
+    const pick = full ? rc : rc.filter(c => !isVeh(c.name) && !/^UNI/.test(c.name));
     map.girders.forEach(gid => {
       const first = pick[0]; if (!first) return;
       const idx = first.cuts.map((x, i) => (x.c.g === gid ? i : -1)).filter(i => i >= 0);
