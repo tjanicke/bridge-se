@@ -1,0 +1,21 @@
+# Bridge SE
+
+> Free, open-source bridge structural engineering check tools that run in a web browser, part of Open DOT (https://open-dot.org/). Each tool shows its method, the code articles it follows (mainly AASHTO LRFD Bridge Design Specifications, AASHTO Manual for Bridge Evaluation, and Illinois DOT and Iowa DOT policies) and its assumptions, so an engineer can check the work. Inputs and results stay in the user's browser. Source code: https://github.com/tjanicke/bridge-se (MIT License).
+
+Results are study and check tools for licensed engineers; the governing specification and engineering judgment control. Modules are developed with AI coding assistants and checked against hand calculations, published design examples and other bridge software before publishing.
+
+## Tools
+
+- [Just Live Load](https://bridge-se.open-dot.org/just-live-load/): continuous-beam live load envelopes (moment, shear, reactions) for AASHTO LRFD HL-93, AASHTO Standard Specifications HS-20 (LFD) and permit vehicles, with variable EI along the beam.
+- [Steel Line Girder](https://bridge-se.open-dot.org/steel-line-girder/): continuous steel I-girder and straight tub girder line analysis: staged dead load, HL-93 live load envelopes, selected AASHTO LRFD checks, load rating, and MDX input file export.
+- [Steel 2D Grillage](https://bridge-se.open-dot.org/steel-2d-grillage/): grid (grillage) analysis of curved, skewed, flared and partial-length steel I-girder bridges: staged dead load, HL-93, pedestrian and permit live load by influence surfaces, AASHTO LRFD 10th edition girder checks, cross-frame design forces, shear stud design, PDF calculation books, and CSiBridge verification model export (preview).
+- [CSiBridge Companion](https://bridge-se.open-dot.org/csi-companion/): reads CSiBridge result tables for a model exported from Steel 2D Grillage and reports them beside the grid's results for the same loads: bearing reactions, cross-frame member forces, girder moments and deflections (preview).
+- [Concrete Line Girder](https://bridge-se.open-dot.org/concrete-line-girder/): precast prestressed concrete girders (IDOT I, bulb-T, IL and deck beams; Iowa DOT bulb tees): strength, service, shear and load rating by LRFD/LRFR or Standard Specifications LFD/LFR.
+- [Concrete Slab Bridge](https://bridge-se.open-dot.org/concrete-slab-bridge/): continuous concrete slab bridges: AASHTO LRFD equivalent-strip analysis, design checks and HL-93 load rating.
+- [Concrete Box Culvert](https://bridge-se.open-dot.org/concrete-box-culvert/): cast-in-place and precast concrete box culverts, single and multi-cell, with HL-93 load rating per IDOT culvert design provisions.
+- [Just Lap Splices](https://bridge-se.open-dot.org/just-lap-splices/): reinforcing bar development and lap splice lengths compared across AASHTO LRFD editions.
+
+## About
+
+- [About Bridge SE](https://bridge-se.open-dot.org/about/): what the tools are, how they are checked, privacy and license.
+- [Source code on GitHub](https://github.com/tjanicke/bridge-se): every module's complete source, MIT License.
