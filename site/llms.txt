@@ -1,6 +1,6 @@
 # Bridge SE
 
-> Free, open-source bridge structural engineering check tools that run in a web browser, part of Open DOT (https://open-dot.org/). Each tool shows its method, the code articles it follows (mainly AASHTO LRFD Bridge Design Specifications, AASHTO Manual for Bridge Evaluation, and Illinois DOT and Iowa DOT policies) and its assumptions, so an engineer can check the work. Inputs and results stay in the user's browser. Source code: https://github.com/tjanicke/bridge-se (MIT License).
+> Free, open-source bridge structural engineering check tools that run in a web browser, part of Open DOT (https://open-dot.org/). Each tool shows its method, the code articles it follows (mainly AASHTO LRFD Bridge Design Specifications, AASHTO Manual for Bridge Evaluation, and Illinois DOT and Iowa DOT policies) and its assumptions, so an engineer can check the work. Inputs and results stay in the user's browser. Source code: https://github.com/tjanicke/bridge-se (AGPL-3.0).
 
 Results are study and check tools for licensed engineers; the governing specification and engineering judgment control. Modules are developed with AI coding assistants and checked against hand calculations, published design examples and other bridge software before publishing.
 
@@ -18,4 +18,4 @@ Results are study and check tools for licensed engineers; the governing specific
 ## About
 
 - [About Bridge SE](https://bridge-se.open-dot.org/about/): what the tools are, how they are checked, privacy and license.
-- [Source code on GitHub](https://github.com/tjanicke/bridge-se): every module's complete source, MIT License.
+- [Source code on GitHub](https://github.com/tjanicke/bridge-se): every module's complete source, AGPL-3.0.

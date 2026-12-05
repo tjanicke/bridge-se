@@ -18,8 +18,8 @@
 <title>Concrete Slab Bridge: LRFD Design and Rating | Bridge SE</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo+Narrow:wght@500;600;700&family=Public+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
-<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebApplication","@id":"https://bridge-se.open-dot.org/concrete-slab-bridge/#app","name":"Concrete Slab Bridge","url":"https://bridge-se.open-dot.org/concrete-slab-bridge/","description":"Concrete slab bridge check in your browser: AASHTO LRFD equivalent-strip design checks and HL-93 load rating, checked against IDOT Design Guide 3.2.11.","applicationCategory":"DesignApplication","applicationSubCategory":"Bridge structural engineering","operatingSystem":"Any (runs in a web browser)","browserRequirements":"Requires JavaScript","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"license":"https://opensource.org/licenses/MIT","isPartOf":{"@id":"https://bridge-se.open-dot.org/#website"},"publisher":{"@id":"https://open-dot.org/#org"},"sameAs":"https://github.com/tjanicke/bridge-se/tree/main/site/concrete-slab-bridge"},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Open DOT","item":"https://open-dot.org/"},{"@type":"ListItem","position":2,"name":"Bridge SE","item":"https://bridge-se.open-dot.org/"},{"@type":"ListItem","position":3,"name":"Concrete Slab Bridge","item":"https://bridge-se.open-dot.org/concrete-slab-bridge/"}]}]}</script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebApplication","@id":"https://bridge-se.open-dot.org/concrete-slab-bridge/#app","name":"Concrete Slab Bridge","url":"https://bridge-se.open-dot.org/concrete-slab-bridge/","description":"Concrete slab bridge check in your browser: AASHTO LRFD equivalent-strip design checks and HL-93 load rating, checked against IDOT Design Guide 3.2.11.","applicationCategory":"DesignApplication","applicationSubCategory":"Bridge structural engineering","operatingSystem":"Any (runs in a web browser)","browserRequirements":"Requires JavaScript","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"license":"https://www.gnu.org/licenses/agpl-3.0.html","isPartOf":{"@id":"https://bridge-se.open-dot.org/#website"},"publisher":{"@id":"https://open-dot.org/#org"},"sameAs":"https://github.com/tjanicke/bridge-se/tree/main/site/concrete-slab-bridge"},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Open DOT","item":"https://open-dot.org/"},{"@type":"ListItem","position":2,"name":"Bridge SE","item":"https://bridge-se.open-dot.org/"},{"@type":"ListItem","position":3,"name":"Concrete Slab Bridge","item":"https://bridge-se.open-dot.org/concrete-slab-bridge/"}]}]}</script>
 </head><body>
 <nav class="bridge-nav" aria-label="Breadcrumb"><a href="https://open-dot.org/">Open DOT</a><span>›</span><a href="https://bridge-se.open-dot.org/">Bridge SE</a><span>›</span>Concrete Slab Bridge<span aria-hidden="true">·</span><a href="https://github.com/tjanicke/bridge-se/tree/main/site/concrete-slab-bridge" class="bse-src">Source on GitHub</a></nav>
 <style>
@@ -51,16 +51,16 @@ h3{font-size:.8rem;text-transform:uppercase;letter-spacing:.08em;color:var(--mut
 header{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:flex-end;justify-content:space-between;max-width:1500px;margin:0 auto 16px}
 header p{margin:4px 0 0;color:var(--muted);max-width:76ch}
 .actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-button,.btn{font:500 13px var(--f-body);border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:6px;padding:7px 12px;cursor:pointer}
+button,.btn{font:500 13px var(--f-body);border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:2px;padding:7px 12px;cursor:pointer}
 button:hover{border-color:var(--muted)}
 button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
 button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
-select{font:13px var(--f-body);padding:6px 8px;border:1px solid var(--line);border-radius:5px;background:var(--surface);color:var(--ink)}
+select{font:13px var(--f-body);padding:6px 8px;border:1px solid var(--line);border-radius:2px;background:var(--surface);color:var(--ink)}
 .wrap{display:grid;grid-template-columns:minmax(0,390px) minmax(0,1fr);gap:18px;max-width:1500px;margin:0 auto}
 @media (max-width:900px){.wrap{grid-template-columns:minmax(0,1fr)}}
 .rail{display:flex;flex-direction:column;gap:10px;min-width:0}
 .sheet{display:flex;flex-direction:column;gap:16px;min-width:0}
-details.grp{background:var(--surface);border:1px solid var(--line);border-radius:8px}
+details.grp{background:var(--surface);border:1px solid var(--line);border-radius:2px}
 details.grp>summary{list-style:none;cursor:pointer;padding:10px 14px;display:flex;justify-content:space-between;align-items:center;font-family:var(--f-display);font-weight:600;font-size:1rem}
 details.grp>summary::-webkit-details-marker{display:none}
 details.grp>summary::after{content:"+";font-family:var(--f-mono);color:var(--muted)}
@@ -68,7 +68,7 @@ details.grp[open]>summary::after{content:"–"}
 .gbody{padding:4px 14px 14px;display:flex;flex-direction:column;gap:10px}
 .fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px}
 label.f{display:flex;flex-direction:column;justify-content:flex-end;gap:3px;font-size:12px;color:var(--muted);min-width:0}
-label.f input,label.f select{font:14px var(--f-mono);padding:6px 8px;border:1px solid var(--line);border-radius:5px;background:var(--bg);color:var(--ink);width:100%;min-width:0}
+label.f input,label.f select{font:14px var(--f-mono);padding:6px 8px;border:1px solid var(--line);border-radius:2px;background:var(--bg);color:var(--ink);width:100%;min-width:0}
 label.f select{font-family:var(--f-body)}
 .hint{font-size:12px;color:var(--muted);margin:0}
 table.z{width:100%;border-collapse:collapse;font-size:12.5px;table-layout:fixed}
@@ -77,7 +77,7 @@ table.z th{font-weight:500;color:var(--muted);text-align:left;padding:2px 3px}
 table.z td{padding:2px 3px}
 table.z input,table.z select{font:13px var(--f-mono);width:100%;min-width:0;padding:4px 5px;border:1px solid var(--line);border-radius:4px;background:var(--bg);color:var(--ink)}
 table.z button{padding:3px 8px}
-.card{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:14px 16px;min-width:0}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:2px;padding:14px 16px;min-width:0}
 .card-h{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:baseline;justify-content:space-between;margin-bottom:10px}
 .verdict{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center}
 .pill{display:inline-flex;align-items:center;gap:6px;font:600 12px var(--f-body);padding:3px 10px;border-radius:999px;border:1px solid currentColor}
@@ -94,7 +94,7 @@ table.t tbody tr[data-x]{cursor:pointer}
 .bar{display:inline-block;height:6px;border-radius:3px;background:var(--line);width:90px;vertical-align:middle;position:relative;overflow:hidden;margin-left:6px}
 .bar i{position:absolute;left:0;top:0;bottom:0;border-radius:3px}
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}
-.tile{border:1px solid var(--line);border-radius:8px;padding:10px 12px;background:var(--bg)}
+.tile{border:1px solid var(--line);border-radius:2px;padding:10px 12px;background:var(--bg)}
 .tile b{display:block;font:600 1.6rem var(--f-display)}
 .tile small{color:var(--muted);font-size:12px}
 .chart svg{width:100%;height:auto;display:block}
@@ -113,7 +113,7 @@ table.t tbody tr[data-x]{cursor:pointer}
 .errbox{border-left:3px solid var(--bad);padding:8px 12px;background:color-mix(in srgb,var(--bad) 10%,transparent);border-radius:0 6px 6px 0}
 .repf{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px 12px;margin-bottom:12px}
 .repf label{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--muted)}
-.repf input{font:14px var(--f-body);padding:6px 8px;border:1px solid var(--line);border-radius:5px;background:var(--bg);color:var(--ink);min-width:0}
+.repf input{font:14px var(--f-body);padding:6px 8px;border:1px solid var(--line);border-radius:2px;background:var(--bg);color:var(--ink);min-width:0}
 .repb{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}
 .repb button{display:flex;flex-direction:column;align-items:flex-start;gap:3px;text-align:left;padding:10px 12px}
 .repb button small{font-size:11.5px;line-height:1.35;opacity:.85;font-weight:400}
@@ -121,6 +121,16 @@ table.t tbody tr[data-x]{cursor:pointer}
 #methodNotes{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px;font-size:13px}
 footer{max-width:1500px;margin:24px auto 0;color:var(--muted);font-size:12px}
 [hidden]{display:none!important}
+</style>
+<style id="bse-design">
+/* Bridge SE shared design (as the home page): Blueprint whiteprint sheet in light, Console graphite in dark; IBM Plex text, Chakra Petch heads, square keylines */
+:root{--bg:oklch(97.5% .006 240);--surface:oklch(99.3% .003 240);--sunk:oklch(94.6% .01 240);--ink:oklch(27% .08 256);--muted:oklch(47% .055 255);--line:oklch(84% .025 250);--accent:oklch(42% .14 256);--accent-ink:#fff;--grid:oklch(92.5% .014 245);--f-display:"Chakra Petch","IBM Plex Sans",ui-sans-serif,system-ui,sans-serif;--f-body:"IBM Plex Sans",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;--f-mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bg:oklch(17% .008 250);--surface:oklch(20.5% .009 250);--sunk:oklch(24% .01 250);--ink:oklch(94% .005 250);--muted:oklch(73% .01 250);--line:oklch(34% .012 250);--accent:oklch(82% .15 80);--accent-ink:oklch(18% .04 75);--grid:oklch(25% .01 250);color-scheme:dark}}
+:root[data-theme="dark"]{--bg:oklch(17% .008 250);--surface:oklch(20.5% .009 250);--sunk:oklch(24% .01 250);--ink:oklch(94% .005 250);--muted:oklch(73% .01 250);--line:oklch(34% .012 250);--accent:oklch(82% .15 80);--accent-ink:oklch(18% .04 75);--grid:oklch(25% .01 250);color-scheme:dark}
+body{font-size:15px}
+h3{text-transform:none;letter-spacing:0;font-size:.95rem}
+a{color:var(--accent)}
+.lbl,.badge,label.lbl{text-transform:none;letter-spacing:0}
 </style>
 
 <header>

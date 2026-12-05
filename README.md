@@ -96,8 +96,14 @@ secret first**. Removing the commit is not enough once it has been public.
 
 ## License
 
-[MIT](LICENSE). Use, change and share freely, including commercially; keep the copyright and
-license notice. Provided "as is", without warranty.
+Copyright (c) 2026 tjanicke (Open DOT).
+
+[GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0). You may use, study, change and share
+this code. If you run a modified version as a website or other network service, you must make your
+modified source code available to its users under the same license. Provided without warranty.
+
+Bridge SE was released under the MIT License until December 2026; it moved to AGPL-3.0 to keep it
+and everything built from it open and free.
 
 ## Deployment
 

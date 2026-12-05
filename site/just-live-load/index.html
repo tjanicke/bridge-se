@@ -24,7 +24,7 @@
 <script defer src="/assets/track.js"></script>
 <script>try{const t=localStorage.getItem("opendot-bridge-se-theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
 :root{
   --bg:#f4f5f7; --panel:#ffffff; --panel-2:#f8f9fb; --ink:#14181f; --ink-2:#4a5260; --ink-3:#7a8291;
@@ -60,7 +60,7 @@ header.top{display:flex;align-items:center;gap:14px;padding:14px 20px;border-bot
 .brand b{font-weight:700;letter-spacing:.02em}
 .brand span{color:var(--ink-3);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .top .sp{flex:1}
-.btn{appearance:none;border:1px solid var(--line-2);background:var(--panel);color:var(--ink);border-radius:6px;padding:7px 12px;font:500 13px var(--sans);cursor:pointer;white-space:nowrap}
+.btn{appearance:none;border:1px solid var(--line-2);background:var(--panel);color:var(--ink);border-radius:2px;padding:7px 12px;font:500 13px var(--sans);cursor:pointer;white-space:nowrap}
 .btn:hover{background:var(--panel-2)}
 .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
 .btn.primary:hover{filter:brightness(1.07)}
@@ -80,7 +80,7 @@ legend label.sw{text-transform:none;letter-spacing:0;font-weight:500;color:var(-
 .fld{display:flex;flex-direction:column;gap:3px;min-width:0}
 .fld>span{font-size:12px;color:var(--ink-2)}
 .fld.full{grid-column:1/-1}
-input[type=text],input[type=number],select{width:100%;min-width:0;border:1px solid var(--line-2);background:var(--panel);color:var(--ink);border-radius:5px;padding:6px 7px;font:13px var(--sans)}
+input[type=text],input[type=number],select{width:100%;min-width:0;border:1px solid var(--line-2);background:var(--panel);color:var(--ink);border-radius:2px;padding:6px 7px;font:13px var(--sans)}
 input.n{font-size:12.5px}
 input:focus,select:focus{outline:2px solid var(--accent);outline-offset:-1px;border-color:var(--accent)}
 label.chk{display:flex;align-items:center;gap:7px;font-size:13px;cursor:pointer}
@@ -96,7 +96,7 @@ table.edit td.x{width:26px}
 .tools{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;align-items:center}
 .check{font-size:12px;margin-top:6px;color:var(--ink-3)}
 .check.ok{color:var(--good)} .check.bad{color:var(--bad)}
-.permit{border:1px solid var(--line);border-radius:6px;padding:10px;margin-bottom:8px;background:var(--panel-2);clear:both}
+.permit{border:1px solid var(--line);border-radius:2px;padding:10px;margin-bottom:8px;background:var(--panel-2);clear:both}
 .permit .ph{display:flex;align-items:center;gap:8px;margin-bottom:8px}
 .permit .ph input[type=text]{font-weight:600}
 .swatch{width:10px;height:10px;border-radius:2px;flex:none}
@@ -123,7 +123,7 @@ main.results{display:flex;flex-direction:column;gap:16px;min-width:0}
 .chart svg{display:block;width:100%;height:auto}
 .chart .ax{font:11px var(--mono);fill:var(--ink-3)}
 .chart .axl{font:11.5px var(--sans);fill:var(--ink-2)}
-.tip{position:absolute;pointer-events:none;background:var(--panel);border:1px solid var(--line-2);border-radius:6px;padding:8px 10px;font-size:12px;box-shadow:0 4px 16px rgba(0,0,0,.12);min-width:180px;z-index:5;display:none}
+.tip{position:absolute;pointer-events:none;background:var(--panel);border:1px solid var(--line-2);border-radius:2px;padding:8px 10px;font-size:12px;box-shadow:0 4px 16px rgba(0,0,0,.12);min-width:180px;z-index:5;display:none}
 .tip .h{font-weight:600;margin-bottom:4px}
 .tip table{border-collapse:collapse}
 .tip td{padding:1px 6px 1px 0}
@@ -131,7 +131,7 @@ main.results{display:flex;flex-direction:column;gap:16px;min-width:0}
 .tabs{display:flex;gap:2px;border-bottom:1px solid var(--line);margin:-4px 0 12px;overflow-x:auto}
 .tabs button{border:0;background:none;padding:8px 12px;font:500 13px var(--sans);color:var(--ink-3);border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap}
 .tabs button.on{color:var(--ink);border-bottom-color:var(--accent)}
-.tablewrap{overflow:auto;max-height:560px;border:1px solid var(--line);border-radius:6px}
+.tablewrap{overflow:auto;max-height:560px;border:1px solid var(--line);border-radius:2px}
 table.res{border-collapse:separate;border-spacing:0;width:100%;font-size:12.5px}
 table.res th{position:sticky;top:0;background:var(--panel-2);font-weight:600;font-size:11.5px;color:var(--ink-2);padding:6px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap;z-index:1}
 table.res thead tr:nth-child(2) th{top:27px}
@@ -146,13 +146,13 @@ table.res tbody tr.sup td{font-weight:600}
 td.neg{color:var(--bad)}
 .ctl{color:var(--ink-3);font:11px var(--sans);display:block}
 .detail{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
-.dcard{border:1px solid var(--line);border-radius:6px;padding:10px 12px;background:var(--panel-2)}
+.dcard{border:1px solid var(--line);border-radius:2px;padding:10px 12px;background:var(--panel-2)}
 .dcard h3{font-size:13px;margin:0 0 6px;display:flex;align-items:center;gap:6px}
 .dcard dl{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;margin:0;font-size:12.5px}
 .dcard dt{color:var(--ink-3)}
 .dcard dd{white-space:nowrap;margin:0;font-family:var(--mono);text-align:right}
 .dcard .pos{font-size:11.5px;color:var(--ink-2);margin-top:6px;line-height:1.35}
-.msg{border-radius:6px;padding:10px 12px;font-size:13px}
+.msg{border-radius:2px;padding:10px 12px;font-size:13px}
 .msg.err{background:var(--err-bg);color:var(--bad)}
 .msg.warn{background:var(--warn-bg);color:var(--warn-ink)}
 .hint.df{border-left:2px solid var(--line-2);padding-left:8px}
@@ -173,7 +173,7 @@ details.notes li{margin:3px 0}
 header.top{flex-wrap:wrap}
 .app-identity{min-width:0;flex:1 1 390px;display:flex;align-items:center;gap:12px}
 .app-identity-text{min-width:0}
-.app-logo{display:block;flex:none;width:64px;height:64px;background:#f3f7fb;border:1px solid #d6e3ef;border-radius:10px;overflow:hidden}
+.app-logo{display:block;flex:none;width:64px;height:64px;background:#f3f7fb;border:1px solid #d6e3ef;border-radius:2px;overflow:hidden}
 .app-logo img{display:block;width:100%;height:100%;object-fit:contain}
 .app-logo:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .breadcrumbs{display:flex;gap:7px;align-items:center;margin:0 0 3px;font-size:11px;color:var(--ink-3)}
@@ -209,7 +209,14 @@ header.top{flex-wrap:wrap}
   details.notes{display:none!important}
 }
 </style>
-<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebApplication","@id":"https://bridge-se.open-dot.org/just-live-load/#app","name":"Just Live Load","url":"https://bridge-se.open-dot.org/just-live-load/","description":"Free continuous-beam live load analyzer: AASHTO LRFD HL-93, HS-20 (LFD) and permit moment, shear and reaction envelopes with variable EI. Runs in your browser.","applicationCategory":"DesignApplication","applicationSubCategory":"Bridge structural engineering","operatingSystem":"Any (runs in a web browser)","browserRequirements":"Requires JavaScript","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"license":"https://opensource.org/licenses/MIT","isPartOf":{"@id":"https://bridge-se.open-dot.org/#website"},"publisher":{"@id":"https://open-dot.org/#org"},"sameAs":"https://github.com/tjanicke/bridge-se/tree/main/site/just-live-load"},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Open DOT","item":"https://open-dot.org/"},{"@type":"ListItem","position":2,"name":"Bridge SE","item":"https://bridge-se.open-dot.org/"},{"@type":"ListItem","position":3,"name":"Just Live Load","item":"https://bridge-se.open-dot.org/just-live-load/"}]}]}</script>
+<style id="bse-design">
+/* Bridge SE shared design (as the home page): Blueprint whiteprint sheet in light, Console graphite in dark; IBM Plex text, Chakra Petch heads, square keylines */
+:root{--bg:oklch(97.5% .006 240);--panel:oklch(99.3% .003 240);--panel-2:oklch(96.5% .008 240);--ink:oklch(27% .08 256);--ink-2:oklch(40% .06 256);--ink-3:oklch(52% .05 255);--line:oklch(88% .02 250);--line-2:oklch(82% .025 250);--accent:oklch(42% .14 256);--accent-ink:#fff;--accent-soft:oklch(42% .14 256 / .09);--grid:oklch(92.5% .014 245);--sans:"IBM Plex Sans",ui-sans-serif,system-ui,sans-serif;--mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;--r:2px}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bg:oklch(17% .008 250);--panel:oklch(20.5% .009 250);--panel-2:oklch(23% .01 250);--ink:oklch(94% .005 250);--ink-2:oklch(84% .008 250);--ink-3:oklch(70% .01 250);--line:oklch(31% .01 250);--line-2:oklch(38% .012 250);--accent:oklch(82% .15 80);--accent-ink:oklch(18% .04 75);--accent-soft:oklch(29% .05 80 / .6);--grid:oklch(25% .01 250);color-scheme:dark}}
+:root[data-theme="dark"]{--bg:oklch(17% .008 250);--panel:oklch(20.5% .009 250);--panel-2:oklch(23% .01 250);--ink:oklch(94% .005 250);--ink-2:oklch(84% .008 250);--ink-3:oklch(70% .01 250);--line:oklch(31% .01 250);--line-2:oklch(38% .012 250);--accent:oklch(82% .15 80);--accent-ink:oklch(18% .04 75);--accent-soft:oklch(29% .05 80 / .6);--grid:oklch(25% .01 250);color-scheme:dark}
+h1,h2,.brand h1{font-family:"Chakra Petch","IBM Plex Sans",ui-sans-serif,sans-serif}
+</style>
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebApplication","@id":"https://bridge-se.open-dot.org/just-live-load/#app","name":"Just Live Load","url":"https://bridge-se.open-dot.org/just-live-load/","description":"Free continuous-beam live load analyzer: AASHTO LRFD HL-93, HS-20 (LFD) and permit moment, shear and reaction envelopes with variable EI. Runs in your browser.","applicationCategory":"DesignApplication","applicationSubCategory":"Bridge structural engineering","operatingSystem":"Any (runs in a web browser)","browserRequirements":"Requires JavaScript","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"license":"https://www.gnu.org/licenses/agpl-3.0.html","isPartOf":{"@id":"https://bridge-se.open-dot.org/#website"},"publisher":{"@id":"https://open-dot.org/#org"},"sameAs":"https://github.com/tjanicke/bridge-se/tree/main/site/just-live-load"},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Open DOT","item":"https://open-dot.org/"},{"@type":"ListItem","position":2,"name":"Bridge SE","item":"https://bridge-se.open-dot.org/"},{"@type":"ListItem","position":3,"name":"Just Live Load","item":"https://bridge-se.open-dot.org/just-live-load/"}]}]}</script>
 </head>
 <body>
 <header class="top">

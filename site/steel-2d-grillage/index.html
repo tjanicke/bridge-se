@@ -16,7 +16,7 @@
 <title>Steel 2D Grillage: Curved and Skewed Girders | Bridge SE</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo+Narrow:wght@500;600;700&family=Public+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
 <style>
 /* Same calc-sheet workbench as the other Bridge SE modules: input rail left, plan and tables right */
 :root{
@@ -47,11 +47,11 @@ header p{margin:4px 0 0;color:var(--muted);max-width:76ch}
 .badge{display:inline-block;font:600 11px var(--f-body);letter-spacing:.06em;text-transform:uppercase;color:var(--warn);border:1px solid var(--warn);border-radius:4px;padding:1px 6px;vertical-align:middle;margin-left:6px}
 .actions{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end}
 button,.btn,select,input{font:inherit}
-button,.btn{font:500 13px var(--f-body);border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:6px;padding:7px 12px;cursor:pointer;text-decoration:none;display:inline-block}
+button,.btn{font:500 13px var(--f-body);border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:2px;padding:7px 12px;cursor:pointer;text-decoration:none;display:inline-block}
 button:hover,.btn:hover{border-color:var(--muted)}
 button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
 button:focus-visible,input:focus-visible,select:focus-visible,.btn:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
-.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--surface);flex-wrap:wrap}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:2px;overflow:hidden;background:var(--surface);flex-wrap:wrap}
 .seg button{border:0;border-radius:0;padding:8px 12px;display:flex;flex-direction:column;align-items:flex-start;line-height:1.15;background:transparent}
 .seg button+button{border-left:1px solid var(--line)}
 .seg button b{font-family:var(--f-display);font-size:15px;font-weight:600}
@@ -63,7 +63,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,.btn:focus-visible
 @media (max-width:900px){.wrap{grid-template-columns:minmax(0,1fr)}.sheet{order:-1}}
 .rail{display:flex;flex-direction:column;gap:10px;min-width:0}
 .sheet{display:flex;flex-direction:column;gap:16px;min-width:0}
-details.grp{background:var(--surface);border:1px solid var(--line);border-radius:8px}
+details.grp{background:var(--surface);border:1px solid var(--line);border-radius:2px}
 details.grp>summary{list-style:none;cursor:pointer;padding:10px 14px;display:flex;justify-content:space-between;align-items:center;font-family:var(--f-display);font-weight:600;font-size:1rem}
 details.grp>summary::-webkit-details-marker{display:none}
 details.grp>summary::after{content:"+";font-family:var(--f-mono);color:var(--muted)}
@@ -72,11 +72,11 @@ details.grp[open]>summary::after{content:"–"}
 .fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px}
 .fields.one{grid-template-columns:minmax(0,1fr)}
 .fields.three{grid-template-columns:repeat(3,minmax(0,1fr))}
-.cfbay{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:8px 0;display:grid;gap:6px}
+.cfbay{border:1px solid var(--line);border-radius:2px;padding:8px 10px;margin:8px 0;display:grid;gap:6px}
 label.f{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--muted);min-width:0}
 label.f .u{font-family:var(--f-mono);font-size:11px}
 label.c{display:flex;gap:8px;align-items:flex-start;font-size:13px}
-input.n,input.t,select,textarea{border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:5px;padding:6px 8px;min-width:0;width:100%}
+input.n,input.t,select,textarea{border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:2px;padding:6px 8px;min-width:0;width:100%}
 input.n,textarea{font-family:var(--f-mono);font-size:13px}
 textarea{resize:vertical;min-height:64px;line-height:1.35}
 input[aria-invalid="true"],textarea[aria-invalid="true"]{border-color:var(--bad);background:color-mix(in srgb,var(--bad) 8%,var(--bg))}
@@ -90,22 +90,22 @@ table.mini select{padding:4px 2px}
 table.mini{table-layout:fixed}
 table.mini td:last-child,table.mini th:last-child{width:34px}
 table.mini button{padding:3px 8px}
-.card{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:16px;min-width:0}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:2px;padding:16px;min-width:0}
 .card-h{display:flex;flex-wrap:wrap;gap:6px 16px;justify-content:space-between;align-items:baseline;margin-bottom:10px}
 .status{font-size:12px;color:var(--muted)}
-.plan{position:relative;border:1px solid var(--line);border-radius:8px;background:var(--bg);overflow:hidden;touch-action:none;height:min(62vh,560px)}
+.plan{position:relative;border:1px solid var(--line);border-radius:2px;background:var(--bg);overflow:hidden;touch-action:none;height:min(62vh,560px)}
 .plan svg{display:block;width:100%;height:100%;cursor:grab;user-select:none}
 .plan svg.drag{cursor:grabbing}
 .plan .zoom{position:absolute;right:8px;top:8px;display:flex;flex-direction:column;gap:4px}
 .plan .zoom button{width:32px;height:32px;padding:0;font-family:var(--f-mono)}
-.plan .tip{position:absolute;pointer-events:none;background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:6px 8px;font-size:12px;max-width:280px;box-shadow:0 2px 8px rgb(0 0 0/.15)}
+.plan .tip{position:absolute;pointer-events:none;background:var(--surface);border:1px solid var(--line);border-radius:2px;padding:6px 8px;font-size:12px;max-width:280px;box-shadow:0 2px 8px rgb(0 0 0/.15)}
 .legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:12px;color:var(--muted);margin-top:8px;align-items:center}
 .legend i{display:inline-block;width:22px;height:0;border-top:2px solid;vertical-align:middle;margin-right:6px}
 .legend label{display:inline-flex;gap:5px;align-items:center}
-.msg{border-radius:8px;padding:10px 14px;font-size:13px;display:flex;flex-direction:column;gap:4px}
+.msg{border-radius:2px;padding:10px 14px;font-size:13px;display:flex;flex-direction:column;gap:4px}
 .msg.err{background:color-mix(in srgb,var(--bad) 10%,var(--surface));border:1px solid var(--bad)}
 .msg.wrn{background:color-mix(in srgb,var(--warn) 12%,var(--surface));border:1px solid var(--warn)}
-.tbl-wrap{overflow:auto;max-height:440px;border:1px solid var(--line);border-radius:8px}
+.tbl-wrap{overflow:auto;max-height:440px;border:1px solid var(--line);border-radius:2px}
 table.res{border-collapse:collapse;width:100%;font-size:12px;white-space:nowrap}
 table.res th{position:sticky;top:0;background:var(--sunk);text-align:right;font-weight:600;padding:6px 8px;border-bottom:1px solid var(--line);font-size:11px;color:var(--muted)}
 table.res th.l,table.res td.l{text-align:left}
@@ -132,9 +132,9 @@ table.res tr.sel td{background:color-mix(in srgb,var(--accent) 16%,transparent)}
 .anbar{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:flex-end;margin-bottom:10px}
 .anbar label.f{min-width:190px}
 .seg.small button{padding:6px 10px;font-size:13px}
-.chart{position:relative;border:1px solid var(--line);border-radius:8px;background:var(--bg);height:min(46vh,380px)}
+.chart{position:relative;border:1px solid var(--line);border-radius:2px;background:var(--bg);height:min(46vh,380px)}
 .chart svg{display:block;width:100%;height:100%}
-.chart .tip{position:absolute;pointer-events:none;background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:6px 8px;font-size:12px;box-shadow:0 2px 8px rgb(0 0 0/.15);font-family:var(--f-mono)}
+.chart .tip{position:absolute;pointer-events:none;background:var(--surface);border:1px solid var(--line);border-radius:2px;padding:6px 8px;font-size:12px;box-shadow:0 2px 8px rgb(0 0 0/.15);font-family:var(--f-mono)}
 .legend .sw{display:inline-block;width:18px;height:3px;border-radius:2px;vertical-align:middle;margin-right:6px}
 table.res td.neg{color:var(--bad)}
 h3 select{font:inherit;text-transform:none;letter-spacing:0;padding:2px 4px;width:auto}
@@ -143,9 +143,19 @@ h3 select{font:inherit;text-transform:none;letter-spacing:0;padding:2px 4px;widt
 .gbody>.row:first-of-type{border-top:0;padding-top:0}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
+<style id="bse-design">
+/* Bridge SE shared design (as the home page): Blueprint whiteprint sheet in light, Console graphite in dark; IBM Plex text, Chakra Petch heads, square keylines */
+:root{--bg:oklch(97.5% .006 240);--surface:oklch(99.3% .003 240);--sunk:oklch(94.6% .01 240);--ink:oklch(27% .08 256);--muted:oklch(47% .055 255);--line:oklch(84% .025 250);--accent:oklch(42% .14 256);--accent-ink:#fff;--grid:oklch(92.5% .014 245);--f-display:"Chakra Petch","IBM Plex Sans",ui-sans-serif,system-ui,sans-serif;--f-body:"IBM Plex Sans",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;--f-mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bg:oklch(17% .008 250);--surface:oklch(20.5% .009 250);--sunk:oklch(24% .01 250);--ink:oklch(94% .005 250);--muted:oklch(73% .01 250);--line:oklch(34% .012 250);--accent:oklch(82% .15 80);--accent-ink:oklch(18% .04 75);--grid:oklch(25% .01 250);color-scheme:dark}}
+:root[data-theme="dark"]{--bg:oklch(17% .008 250);--surface:oklch(20.5% .009 250);--sunk:oklch(24% .01 250);--ink:oklch(94% .005 250);--muted:oklch(73% .01 250);--line:oklch(34% .012 250);--accent:oklch(82% .15 80);--accent-ink:oklch(18% .04 75);--grid:oklch(25% .01 250);color-scheme:dark}
+body{font-size:15px}
+h3{text-transform:none;letter-spacing:0;font-size:.95rem}
+a{color:var(--accent)}
+.lbl,.badge,label.lbl{text-transform:none;letter-spacing:0}
+</style>
 <style id="bridge-se-theme-style">.bridge-theme-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}</style>
 <script id="bridge-se-theme-init">try{const t=localStorage.getItem("opendot-bridge-se-theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}</script>
-<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebApplication","@id":"https://bridge-se.open-dot.org/steel-2d-grillage/#app","name":"Steel 2D Grillage","url":"https://bridge-se.open-dot.org/steel-2d-grillage/","description":"Free grid analysis of curved, skewed and flared steel I-girder bridges: staged dead load, HL-93, AASHTO LRFD checks, cross-frame forces, CSiBridge export.","applicationCategory":"DesignApplication","applicationSubCategory":"Bridge structural engineering","operatingSystem":"Any (runs in a web browser)","browserRequirements":"Requires JavaScript","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"license":"https://opensource.org/licenses/MIT","isPartOf":{"@id":"https://bridge-se.open-dot.org/#website"},"publisher":{"@id":"https://open-dot.org/#org"},"sameAs":"https://github.com/tjanicke/bridge-se/tree/main/site/steel-2d-grillage"},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Open DOT","item":"https://open-dot.org/"},{"@type":"ListItem","position":2,"name":"Bridge SE","item":"https://bridge-se.open-dot.org/"},{"@type":"ListItem","position":3,"name":"Steel 2D Grillage","item":"https://bridge-se.open-dot.org/steel-2d-grillage/"}]}]}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebApplication","@id":"https://bridge-se.open-dot.org/steel-2d-grillage/#app","name":"Steel 2D Grillage","url":"https://bridge-se.open-dot.org/steel-2d-grillage/","description":"Free grid analysis of curved, skewed and flared steel I-girder bridges: staged dead load, HL-93, AASHTO LRFD checks, cross-frame forces, CSiBridge export.","applicationCategory":"DesignApplication","applicationSubCategory":"Bridge structural engineering","operatingSystem":"Any (runs in a web browser)","browserRequirements":"Requires JavaScript","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"license":"https://www.gnu.org/licenses/agpl-3.0.html","isPartOf":{"@id":"https://bridge-se.open-dot.org/#website"},"publisher":{"@id":"https://open-dot.org/#org"},"sameAs":"https://github.com/tjanicke/bridge-se/tree/main/site/steel-2d-grillage"},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Open DOT","item":"https://open-dot.org/"},{"@type":"ListItem","position":2,"name":"Bridge SE","item":"https://bridge-se.open-dot.org/"},{"@type":"ListItem","position":3,"name":"Steel 2D Grillage","item":"https://bridge-se.open-dot.org/steel-2d-grillage/"}]}]}</script>
 </head><body>
 <nav class="bridge-nav" aria-label="Breadcrumb"><a href="https://open-dot.org/">Open DOT</a><span>›</span><a href="/">Bridge SE</a><span>›</span>Steel 2D Grillage<span aria-hidden="true">·</span><a href="https://github.com/tjanicke/bridge-se/tree/main/site/steel-2d-grillage" class="bse-src">Source on GitHub</a></nav>
 

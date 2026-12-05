@@ -18,8 +18,8 @@
 <title>Just Lap Splices: Rebar Lap Splice Lengths | Bridge SE</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo+Narrow:wght@500;600;700&family=Public+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
-<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebApplication","@id":"https://bridge-se.open-dot.org/just-lap-splices/#app","name":"Just Lap Splices","url":"https://bridge-se.open-dot.org/just-lap-splices/","description":"Compare reinforcing bar development and lap splice lengths across AASHTO LRFD editions, bar by bar, with modification factors applied. Free, in your browser.","applicationCategory":"DesignApplication","applicationSubCategory":"Bridge structural engineering","operatingSystem":"Any (runs in a web browser)","browserRequirements":"Requires JavaScript","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"license":"https://opensource.org/licenses/MIT","isPartOf":{"@id":"https://bridge-se.open-dot.org/#website"},"publisher":{"@id":"https://open-dot.org/#org"},"sameAs":"https://github.com/tjanicke/bridge-se/tree/main/site/just-lap-splices"},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Open DOT","item":"https://open-dot.org/"},{"@type":"ListItem","position":2,"name":"Bridge SE","item":"https://bridge-se.open-dot.org/"},{"@type":"ListItem","position":3,"name":"Just Lap Splices","item":"https://bridge-se.open-dot.org/just-lap-splices/"}]}]}</script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebApplication","@id":"https://bridge-se.open-dot.org/just-lap-splices/#app","name":"Just Lap Splices","url":"https://bridge-se.open-dot.org/just-lap-splices/","description":"Compare reinforcing bar development and lap splice lengths across AASHTO LRFD editions, bar by bar, with modification factors applied. Free, in your browser.","applicationCategory":"DesignApplication","applicationSubCategory":"Bridge structural engineering","operatingSystem":"Any (runs in a web browser)","browserRequirements":"Requires JavaScript","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"license":"https://www.gnu.org/licenses/agpl-3.0.html","isPartOf":{"@id":"https://bridge-se.open-dot.org/#website"},"publisher":{"@id":"https://open-dot.org/#org"},"sameAs":"https://github.com/tjanicke/bridge-se/tree/main/site/just-lap-splices"},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Open DOT","item":"https://open-dot.org/"},{"@type":"ListItem","position":2,"name":"Bridge SE","item":"https://bridge-se.open-dot.org/"},{"@type":"ListItem","position":3,"name":"Just Lap Splices","item":"https://bridge-se.open-dot.org/just-lap-splices/"}]}]}</script>
 </head><body>
 <nav class="bridge-nav" aria-label="Breadcrumb"><a href="https://open-dot.org/">Open DOT</a><span>›</span><a href="https://bridge-se.open-dot.org/">Bridge SE</a><span>›</span>Just Lap Splices<span aria-hidden="true">·</span><a href="https://github.com/tjanicke/bridge-se/tree/main/site/just-lap-splices" class="bse-src">Source on GitHub</a></nav>
 <style>
@@ -49,7 +49,7 @@ h3{font-size:.8rem;text-transform:uppercase;letter-spacing:.08em;color:var(--mut
 .n,td.n{font-family:var(--f-mono);font-variant-numeric:tabular-nums}
 header{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:flex-end;justify-content:space-between;max-width:1400px;margin:0 auto 16px}
 header p{margin:4px 0 0;color:var(--muted);max-width:76ch}
-button{font:500 13px var(--f-body);border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:6px;padding:7px 12px;cursor:pointer}
+button{font:500 13px var(--f-body);border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:2px;padding:7px 12px;cursor:pointer}
 button:hover{border-color:var(--muted)}
 button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
 button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
@@ -57,18 +57,18 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 @media (max-width:900px){.wrap{grid-template-columns:minmax(0,1fr)}}
 .rail{display:flex;flex-direction:column;gap:10px;min-width:0}
 .sheet{display:flex;flex-direction:column;gap:16px;min-width:0}
-.card{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:14px 16px;min-width:0}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:2px;padding:14px 16px;min-width:0}
 .card-h{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:baseline;justify-content:space-between;margin-bottom:10px}
 .grp{display:flex;flex-direction:column;gap:8px}
 .grp+.grp{border-top:1px solid var(--line);padding-top:12px;margin-top:4px}
 .fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px}
 label.f{display:flex;flex-direction:column;justify-content:flex-end;gap:3px;font-size:12px;color:var(--muted);min-width:0}
-label.f input,label.f select{font:14px var(--f-mono);padding:6px 8px;border:1px solid var(--line);border-radius:5px;background:var(--bg);color:var(--ink);width:100%;min-width:0}
+label.f input,label.f select{font:14px var(--f-mono);padding:6px 8px;border:1px solid var(--line);border-radius:2px;background:var(--bg);color:var(--ink);width:100%;min-width:0}
 label.f select{font-family:var(--f-body)}
 label.chk{display:flex;gap:8px;align-items:flex-start;font-size:13px;color:var(--ink)}
 label.chk input{margin-top:3px}
 .hint{font-size:12px;color:var(--muted);margin:0}
-.tabs{display:flex;flex-wrap:wrap;gap:0;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--surface);width:max-content;max-width:100%}
+.tabs{display:flex;flex-wrap:wrap;gap:0;border:1px solid var(--line);border-radius:2px;overflow:hidden;background:var(--surface);width:max-content;max-width:100%}
 .tabs button{border:0;border-radius:0;padding:8px 14px;display:flex;flex-direction:column;align-items:flex-start;line-height:1.15;background:transparent}
 .tabs button+button{border-left:1px solid var(--line)}
 .tabs button b{font-family:var(--f-display);font-size:15px;font-weight:600}
@@ -106,10 +106,20 @@ td.req{font-weight:600}
 .legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
 .repf{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px 12px;margin-bottom:10px}
 .repf label{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--muted)}
-.repf input{font:14px var(--f-body);padding:6px 8px;border:1px solid var(--line);border-radius:5px;background:var(--bg);color:var(--ink);min-width:0}
+.repf input{font:14px var(--f-body);padding:6px 8px;border:1px solid var(--line);border-radius:2px;background:var(--bg);color:var(--ink);min-width:0}
 .status{font-size:12px;color:var(--muted)}
 footer{max-width:1400px;margin:24px auto 0;color:var(--muted);font-size:12px}
 [hidden]{display:none!important}
+</style>
+<style id="bse-design">
+/* Bridge SE shared design (as the home page): Blueprint whiteprint sheet in light, Console graphite in dark; IBM Plex text, Chakra Petch heads, square keylines */
+:root{--bg:oklch(97.5% .006 240);--surface:oklch(99.3% .003 240);--sunk:oklch(94.6% .01 240);--ink:oklch(27% .08 256);--muted:oklch(47% .055 255);--line:oklch(84% .025 250);--accent:oklch(42% .14 256);--accent-ink:#fff;--grid:oklch(92.5% .014 245);--f-display:"Chakra Petch","IBM Plex Sans",ui-sans-serif,system-ui,sans-serif;--f-body:"IBM Plex Sans",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;--f-mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bg:oklch(17% .008 250);--surface:oklch(20.5% .009 250);--sunk:oklch(24% .01 250);--ink:oklch(94% .005 250);--muted:oklch(73% .01 250);--line:oklch(34% .012 250);--accent:oklch(82% .15 80);--accent-ink:oklch(18% .04 75);--grid:oklch(25% .01 250);color-scheme:dark}}
+:root[data-theme="dark"]{--bg:oklch(17% .008 250);--surface:oklch(20.5% .009 250);--sunk:oklch(24% .01 250);--ink:oklch(94% .005 250);--muted:oklch(73% .01 250);--line:oklch(34% .012 250);--accent:oklch(82% .15 80);--accent-ink:oklch(18% .04 75);--grid:oklch(25% .01 250);color-scheme:dark}
+body{font-size:15px}
+h3{text-transform:none;letter-spacing:0;font-size:.95rem}
+a{color:var(--accent)}
+.lbl,.badge,label.lbl{text-transform:none;letter-spacing:0}
 </style>
 
 <header>
