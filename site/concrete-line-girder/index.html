@@ -1848,12 +1848,17 @@ a{color:var(--accent)}
     shear.forEach(s => {
       const p = s.poi || null;
       // shear rating: phi_s = 1.0 (SSM 4.3.3.2)
-      const q = demandsAtCached(s.x);
-      const sg = Math.abs(q.VuP) >= Math.abs(q.VuN) ? 1 : -1;
-      const VD = sg * (dlF(q.VDC1, sg) + dlF(q.VDC2, sg) + dwF(q.VDW, sg));
-      const VL = sg > 0 ? Math.max(q.VLLp, 0) : -Math.min(q.VLLn, 0);
+      // both directions are rated, each with its own permanent-load factors: the larger design shear need not give the
+      // lower RF. The resistance is the one for the governing design shear (the other direction's demand is smaller, so
+      // its resistance by the general procedure is not lower)
+      const q = demandsAtCached(s.x), sg0 = Math.abs(q.VuP) >= Math.abs(q.VuN) ? 1 : -1;
       const cap = Math.max(phiC, 0.85) * phiV * s.Vn;
-      rating.rows.push({ lim: limS + ' shear', x: s.x, span: s.span, cap, dead: VD, ll: VL, inv: RF(cap, VD, VL, RT.inv), op: RF(cap, VD, VL, RT.op) });
+      [sg0, -sg0].forEach((sg, i) => {
+        const VD = sg * (dlF(q.VDC1, sg) + dlF(q.VDC2, sg) + dwF(q.VDW, sg));
+        const VL = sg > 0 ? Math.max(q.VLLp, 0) : -Math.min(q.VLLn, 0);
+        if (i > 0 && !(VL > 1e-9)) return;
+        rating.rows.push({ lim: limS + ' shear', dir: sg > 0 ? '+V' : '−V', x: s.x, span: s.span, cap, dead: VD, ll: VL, inv: RF(cap, VD, VL, RT.inv), op: RF(cap, VD, VL, RT.op) });
+      });
     });
     // display only: an RF above 10 where γL(LL+IM) < 0.1% of the capacity is shown as N/A; every RF of 10 or less is always reported
     rating.rows.forEach(r => { r.na = rfDisplayNA(r.inv, (r.lim.startsWith('Service') ? gS3 : RT.inv) * r.ll, r.cap); });
@@ -1895,9 +1900,12 @@ a{color:var(--accent)}
         }
       });
       shear.forEach(sq => {
-        const q = demandsAtCached(sq.x), sg = Math.abs(q.VuP) >= Math.abs(q.VuN) ? 1 : -1;
-        const VD = sg * A1 * (q.VDC1 + q.VDC2 + q.VDW), VL = sg > 0 ? Math.max(q.VLLp, 0) : -Math.min(q.VLLn, 0), cap = phiV * sq.Vn;
-        Rr.rows.push({ lim: 'Strength shear', x: sq.x, span: sq.span, cap, dead: VD, ll: VL, inv: RFa(cap, VD, VL, A2i), op: RFa(cap, VD, VL, A2o) });
+        const q = demandsAtCached(sq.x), sg0 = Math.abs(q.VuP) >= Math.abs(q.VuN) ? 1 : -1, cap = phiV * sq.Vn;
+        [sg0, -sg0].forEach((sg, i) => { // both directions (see the LRFR rating)
+          const VD = sg * A1 * (q.VDC1 + q.VDC2 + q.VDW), VL = sg > 0 ? Math.max(q.VLLp, 0) : -Math.min(q.VLLn, 0);
+          if (i > 0 && !(VL > 1e-9)) return;
+          Rr.rows.push({ lim: 'Strength shear', dir: sg > 0 ? '+V' : '−V', x: sq.x, span: sq.span, cap, dead: VD, ll: VL, inv: RFa(cap, VD, VL, A2i), op: RFa(cap, VD, VL, A2o) });
+        });
       });
       Rr.rows.forEach(r => { r.na = rfDisplayNA(r.inv, (r.lim.startsWith('Strength') ? A2i : 1) * r.ll, r.cap); });
       const gv = (lim, key) => Rr.rows.filter(r => r.lim === lim && r[key] != null && isFinite(r[key])).reduce((a, r) => (!a || r[key] < a[key] ? r : a), null);
@@ -3175,7 +3183,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     F.h1('Load rating by point');
     const rows = R.rows.filter(r => keep(r.x) || isGov(r.x));
     F.table([{ h: 'Limit state', w: 2 }, { h: 'x, ft', w: 0.8, a: 'r' }, { h: 'Capacity', w: 1, a: 'r' }, { h: 'Factored dead', w: 1, a: 'r' }, { h: 'LL+IM', w: 1, a: 'r' }, { h: 'RF inv.', w: 0.8, a: 'r' }, { h: 'RF op.', w: 0.8, a: 'r' }],
-      rows.map(r => [r.lim, fn(r.x, 2), sg(r.cap), sg(r.dead), sg(r.ll), { t: frf(r.inv, r.na), color: rfCol(r.inv) }, r.op == null ? '—' : frf(r.op, r.na)]), { size: 7, hl: k => isGov(rows[k].x) });
+      rows.map(r => [r.lim + (r.dir ? ' ' + r.dir : ''), fn(r.x, 2), sg(r.cap), sg(r.dead), sg(r.ll), { t: frf(r.inv, r.na), color: rfCol(r.inv) }, r.op == null ? '—' : frf(r.op, r.na)]), { size: 7, hl: k => isGov(rows[k].x) });
     if (res.camber && res.camber.length) {
       F.h1('Camber and deflection');
       if (res.camber[0].ia) {

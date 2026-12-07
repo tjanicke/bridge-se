@@ -239,7 +239,7 @@ a{color:var(--accent)}
     if (I.coating === 'epoxy') return epoxySevere(b, I) ? { v: 1.5, how: 'epoxy-coated, cover < 3db or clear spacing < 6db' } : { v: 1.2, how: 'epoxy-coated, cover ≥ 3db and clear spacing ≥ 6db' };
     return { v: 1.0, how: I.coating === 'galv' ? 'zinc-coated (galvanized)' : 'uncoated' };
   }
-  function cbOf(b, I) { return I.cbOverride != null ? I.cbOverride : Math.min(I.clearCover + b.db / 2, I.spacing / 2); }
+  function cbOf(b, I) { return Math.min(I.clearCover + b.db / 2, I.spacing / 2); } // from the cover and spacing shown, only
   function Ec(I) { return 120000 * I.K1 * Math.pow(I.wc, 2) * Math.pow(I.fc, 0.33); }
 
   // ---------- input validation: blank, non-numeric or contradictory input is an error, never a silent default ----------
@@ -264,7 +264,8 @@ a{color:var(--accent)}
     return { I: o, conflict: 'Saved input from an earlier version has λer = ' + le + ' with As provided / As required = ' + r + (isNum(r) && r > 0 ? ' (1/ratio = ' + (1 / r).toFixed(3) + ')' : '') + '. The current version derives λer from the ratio, so this cannot be carried over unchanged. Choose how to continue; no lengths are shown until you do.' };
   }
   function normalize(inp) {
-    const m = migrate(inp), I = Object.assign(defaults(), m.I);
+    const m = migrate(inp), D = defaults(), I = Object.assign({}, D);
+    for (const k of Object.keys(m.I || {})) if (k in D) I[k] = m.I[k]; // only the visible inputs: an unknown saved field cannot steer the result
     if (m.conflict) I._conflict = m.conflict;
     delete I.lamEr;
     return I;
@@ -774,7 +775,7 @@ a{color:var(--accent)}
     });
     add({ id: 'thick', mem: 'top', what: 'Top slab', name: 'Minimum thickness', art: 'CM 3.5.3', demand: Math.max(6, S), cap: T, ratio: Math.max(6, S) / T, unit: 'in.', note: 'clear span in feet, not less than 6 in.' });
     add({ id: 'thick', mem: 'wall', what: 'Sidewall', name: 'Minimum thickness', art: 'CM 3.5.3', demand: Math.max(6, Hc), cap: W, ratio: Math.max(6, Hc) / W, unit: 'in.', note: 'clear height in feet, not less than 6 in.' });
-    if (Tb < T + 1 - 1e-9) warn.push('Bottom slab thinner than top slab + 1 in. (Culvert Manual 3.5.3).');
+    add({ id: 'thick', mem: 'bot', what: 'Bottom slab', name: 'Minimum thickness, top slab + 1 in.', art: 'CM 3.5.3', demand: T + 1, cap: Tb, ratio: (T + 1) / Tb, unit: 'in.' });
     // distribution and temperature-shrinkage
     const Fmin = Math.min(...fills), Smain = slabSpan;
     const AsST = h => Math.min(0.60, Math.max(0.11, 1.30 * h / (2 * fy) * 12 / 12));
@@ -787,12 +788,15 @@ a{color:var(--accent)}
       { k: 'h1', name: 'Bottom slab longitudinal h1', req: AsST(Tb), why: 'shrinkage-temperature (5.10.6)' },
       { k: 'h2', name: 'Wall longitudinal h2', req: AsST(W), why: 'shrinkage-temperature (5.10.6)' },
     ];
-    dI.forEach(it => { const z = R[it.k], prov = asOf(z); add({ id: 'dist', mem: it.k, what: it.name, name: 'Distribution / shrinkage-temperature', art: '5.12.2.1, 5.10.6, CM 3.5.11', demand: it.req, cap: prov, ratio: prov > 0 ? it.req / prov : Infinity, unit: 'in.²/ft', note: it.why + (z && z.s > 12 ? '; spacing exceeds 12 in.' : ''), missing: !prov }); if (z && z.s > 12) warn.push(it.name + ' spacing exceeds 12 in. (Culvert Manual 3.5.11).'); });
+    dI.forEach(it => { const z = R[it.k], prov = asOf(z); add({ id: 'dist', mem: it.k, what: it.name, name: 'Distribution / shrinkage-temperature', art: '5.12.2.1, 5.10.6, CM 3.5.11', demand: it.req, cap: prov, ratio: prov > 0 ? it.req / prov : Infinity, unit: 'in.²/ft', note: it.why + (z && z.s > 12 ? '; spacing exceeds 12 in.' : ''), missing: !prov }); if (z && z.s > 0) add({ id: 'smax', mem: it.k, what: it.name, name: 'Maximum spacing', art: 'CM 3.5.11', demand: z.s, cap: 12, ratio: z.s / 12, unit: 'in.' });
+      // longitudinal bars no larger than the main flexural bars of the same member (CM 3.5.11)
+      const main = secs[{ h: 'top', h1: 'bot', h2: 'wall' }[it.k]];
+      if (z && BARS[z.bar] && main && main.z && BARS[main.z.bar]) add({ id: 'lbar', mem: it.k, what: it.name, name: 'Bar size not larger than the main bars (' + main.z.bar + ')', art: 'CM 3.5.11', demand: BARS[z.bar].db, cap: BARS[main.z.bar].db, ratio: BARS[z.bar].db / BARS[main.z.bar].db, unit: 'in.' }); });
     const bothFaces = Fmin < 2 || T >= 8 || W >= 10;
     notes.push('Shrinkage and temperature reinforcement on ' + (bothFaces ? 'both faces' : 'the exposed face only') + ' (Culvert Manual 3.5.11).');
     if (Fmin === 0) notes.push('Zero fill: epoxy-coated reinforcement required; top slab top cover 2¼ in. (Culvert Manual 3.5).');
     if (checks.some(c => c.ratio == null || Number.isNaN(c.ratio))) throw new Error('A check ratio is not a number.');
-    const ids = ['flex', 'minr', 'crack', 'fss', 'shear', 'rhomax', 'smax', 'smin', 'barmin', 'thick', 'dist'];
+    const ids = ['flex', 'minr', 'crack', 'fss', 'shear', 'rhomax', 'smax', 'smin', 'barmin', 'thick', 'dist', 'lbar'];
     const gov = []; ids.forEach(id => ['top', 'bot', 'wall', 'h', 'h1', 'h2'].forEach(mm => { const cs = checks.filter(c => c.id === id && c.mem === mm); if (cs.length) gov.push(cs.reduce((a, b) => (b.ratio > a.ratio ? b : a))); }));
     const vol = (Bc * (T + Tb) / 12 + 2 * W / 12 * Hc) / 27;
     return { model: m, S, Hc, T, Tb, W, Ls, slabSpan, Lw, Bc, Hout, fc, fy, Ec, n, fr, gamma3, rhoBal, sec2, secs, cases, checks, gov, warn, notes, vol, eta, method: m.method };
@@ -1070,9 +1074,9 @@ a{color:var(--accent)}
       Object.values(byF).forEach(g => add({ id: 'shear', mem: mm, F: g.s.F, x: g.s.x, what: memName[mm] + ' at d_v from the face, x = ' + g.s.x.toFixed(2) + ' ft, fill ' + g.s.F + ' ft', name: 'Shear', art: g.art + ', φ 12.5.5', demand: g.Vu, cap: 0.85 * g.Vc, ratio: g.ratio, unit: 'k/ft', calc: Object.assign({ Vc: g.Vc, Vr: 0.85 * g.Vc, how: g.how, Mu: g.Mu, tension: g.face.name, case: caseName[g.cs], frame: true }, g.extra) }));
     });
     // thickness, distribution (reuse the pinned model's results, which do not depend on the analysis)
-    base.checks.filter(c => ['thick', 'dist'].includes(c.id)).forEach(c => add(Object.assign({}, c)));
+    base.checks.filter(c => ['thick', 'dist', 'lbar'].includes(c.id) || (c.id === 'smax' && /^h/.test(c.mem))).forEach(c => add(Object.assign({}, c)));
     if (checks.some(c => c.ratio == null || Number.isNaN(c.ratio))) throw new Error('A check ratio is not a number.');
-    const ids = ['flex', 'minr', 'crack', 'fss', 'shear', 'rhomax', 'smax', 'smin', 'barmin', 'thick', 'dist'], memList = Object.keys(faces).concat(['top', 'bot', 'wall', 'h', 'h1', 'h2']);
+    const ids = ['flex', 'minr', 'crack', 'fss', 'shear', 'rhomax', 'smax', 'smin', 'barmin', 'thick', 'dist', 'lbar'], memList = Object.keys(faces).concat(['top', 'bot', 'wall', 'h', 'h1', 'h2']);
     const gov = []; ids.forEach(id => memList.forEach(mm => { const cs = checks.filter(c => c.id === id && c.mem === mm); if (cs.length) gov.push(cs.reduce((a, b) => (b.ratio > a.ratio ? b : a))); }));
     notes.push('Rigid frame: centerline members of gross section, no haunches; corners monolithic with the outside-face bars continuous around them. Bottom slab on a uniform soil reaction over the outside width. Lateral loads on both walls.');
     // diagrams for display: inside moment envelopes along each member (max over cases and fills)
@@ -1688,6 +1692,7 @@ a{color:var(--accent)}
     });
     // thickness
     base.checks.filter(c => c.id === 'thick').forEach(c => add(Object.assign({}, c, { what: c.mem === 'wall' ? 'Exterior wall' : c.what })));
+    base.checks.filter(c => c.id === 'lbar' || (c.id === 'smax' && /^h/.test(c.mem))).forEach(c => add(Object.assign({}, c)));
     if (n > 1) { const tmat = single ? 6 : 10, tmin = Math.max(tmat, Hc); add({ id: 'thick', mem: 'iw', what: 'Interior wall', name: 'Minimum thickness', art: 'CM 3.5.3', demand: tmin, cap: Wi, ratio: tmin / Wi, unit: 'in.', note: 'clear height in feet (' + Hc + '), not less than ' + tmat + ' in. for ' + (single ? 'one mat' : 'two mats') }); }
     // distribution and shrinkage-temperature: distribution from the a1 area required for the largest positive top-slab moment under 2 ft of fill
     const Fmin = Math.min(...m.fills), AsST = h => Math.min(0.60, Math.max(0.11, 1.30 * h / (2 * fy)));
@@ -1703,7 +1708,7 @@ a{color:var(--accent)}
     if (n > 1) dI.push({ k: 'h3', name: 'Interior wall longitudinal h3', req: AsST(Wi), why: 'shrinkage-temperature (5.10.6)' + (R.h3 && R.h3.bar ? '' : '; h3 not entered, the wall h2 bars are used') });
     dI.forEach(it => { const zz = it.k === 'h3' && !(R.h3 && R.h3.bar) ? R.h2 : R[it.k], prov = asOf(zz); add({ id: 'dist', mem: it.k, what: it.name, name: 'Distribution / shrinkage-temperature', art: '5.12.2.1, 5.10.6, CM 3.5.11', demand: it.req, cap: prov, ratio: prov > 0 ? it.req / prov : Infinity, unit: 'in.²/ft', note: it.why + (zz && zz.s > 12 ? '; spacing exceeds 12 in.' : ''), missing: !prov }); if (zz && zz.s > 12) warn.push(it.name + ' spacing exceeds 12 in. (Culvert Manual 3.5.11).'); });
     if (checks.some(c => c.ratio == null || Number.isNaN(c.ratio))) throw new Error('A check ratio is not a number.');
-    const ids = ['flex', 'minr', 'crack', 'fss', 'shear', 'axial', 'slender', 'rhomax', 'smax', 'smin', 'barmin', 'thick', 'dist'], memList = Object.keys(faces).concat(['top', 'bot', 'wall', 'iw', 'h', 'h1', 'h2', 'h3']);
+    const ids = ['flex', 'minr', 'crack', 'fss', 'shear', 'axial', 'slender', 'rhomax', 'smax', 'smin', 'barmin', 'thick', 'dist', 'lbar'], memList = Object.keys(faces).concat(['top', 'bot', 'wall', 'iw', 'h', 'h1', 'h2', 'h3']);
     const gov = []; ids.forEach(id => memList.forEach(mm => { const cs = checks.filter(c => c.id === id && c.mem === mm); if (cs.length) gov.push(cs.reduce((a, b) => (b.ratio > a.ratio ? b : a))); }));
     notes.push(frame ? 'Rigid frame of ' + n + ' cells: centerline members of gross section, no haunches, monolithic joints; bottom slab on a uniform soil reaction over the outside width; lateral loads on the exterior walls.'
       : 'Pinned model (Culvert Manual 3.5.2): slabs continuous over pinned supports at the wall centerlines, negative moment taken at the ' + (m.negAt === 'center' ? 'interior wall centerlines (conservative)' : 'interior wall faces') + '; exterior walls pinned at the slab centers; interior walls carry the slab reactions as axial load. Bottom slab on a uniform soil reaction over the outside width (live load as its largest total over the outside width).');

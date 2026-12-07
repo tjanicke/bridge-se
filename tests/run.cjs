@@ -684,6 +684,61 @@ guard('Audit batch 1: concrete line girder', () => {
   is('equal spans: no note', eq.warn.some(w => /different lengths/.test(w)), false);
 });
 
+// ---------- Audit batch 2 (December 2026) ----------
+guard('Audit batch 2: lap splices', () => {
+  const L = load('just-lap-splices').LapCheck, base = { clearCover: 0.5, roundUp: false };
+  const r0 = L.compute('10', '#8', base);
+  near('lap: #8, 0.5 in. cover, 10th edition, Class B lap, in.', r0.lapReq, 102.502, 0.01, 'audit reproduction');
+  near('lap: a saved confinement override of -2 no longer shortens the lap, in.', L.compute('10', '#8', Object.assign({ cbOverride: -2 }, base)).lapReq, r0.lapReq, 1e-9);
+  near('lap: nor an override of 100 in. (8th edition), in.', L.compute('8', '#8', Object.assign({ cbOverride: 100 }, base)).lapReq, 93.6, 0.01, 'audit: 93.60');
+  is('lap: λer on laps is reported as the user\'s choice', L.compute('10', '#8', Object.assign({ asRatio: 2, pctSpliced: 50, erOnLaps: true }, base)).warnings.some(w => /by your choice/.test(w)), true);
+});
+
+guard('Audit batch 2: culvert detailing in the verdict', () => {
+  const B = load('concrete-box-culvert').CulvCheck, z = { bar: '#6', s: 6 };
+  const run = (Tb, h) => { const reinf = Object.assign({}, B.defaults().reinf, { a1: z, v: z }); if (h) reinf.h = h;
+    return B.run({ span: 8, rise: 6, T: 12, Tb, W: 12, fills: [3], method: 'cm2017', reinf }).checks.filter(c => !c.advisory && c.ratio > 1 + 1e-9).map(c => c.id + '/' + c.mem).join(','); };
+  is('culvert: 10 in. bottom under a 12 in. top slab fails (CM 3.5.3)', run(10), 'thick/bot');
+  is('culvert: #8 longitudinal bars over #6 main bars fail (CM 3.5.11)', run(13, { bar: '#8', s: 12 }), 'lbar/h');
+  is('culvert: longitudinal bars at 14 in. fail (CM 3.5.11)', run(13, { bar: '#6', s: 14 }), 'smax/h');
+  is('culvert: the same culvert detailed to the manual passes', run(13), '');
+});
+
+guard('Audit batch 2: concrete girder shear rated both ways', () => {
+  const P = load('concrete-line-girder').PPCHECK, r = P.run(clgEngineModel(fixture('clg-dg34.json'))), rows = r.rating.rows.filter(q => / shear$/.test(q.lim));
+  const both = rows.filter(q => rows.some(o => o !== q && Math.abs(o.x - q.x) < 1e-6));
+  is('shear rating: rows in both directions where live load acts both ways', both.length > 0 && both.every(q => q.dir === '+V' || q.dir === '−V'), true);
+  const s = r.rating.summary.find(q => / shear$/.test(q.lim));
+  near('shear rating: the summary takes the lower of the two directions', s.inv.inv, Math.min(...rows.map(q => q.inv)), 1e-9);
+});
+
+guard('Audit batch 2: steel', () => {
+  const G = load('steel-2d-grillage').G2D, opt = { IM: 0.33, spacings: [14, 18, 22, 26, 30], defl: true };
+  const tri = Array.from({ length: 11 }, (_, i) => Array(13).fill(5 - Math.abs(i - 5)));
+  near('deflection: the design truck alone, not the tandem (3.6.1.3.2), 32 x 5 x 1.33 x 1.2', G.llPlace(tri, 2, 13, opt)[1].defl, 32 * 5 * 1.33 * 1.2, 1e-6, 'hand: 255.36');
+  // permit: its own bimoment and factors for lateral bending
+  const F = G.build({ mode: 'concentric', concentric: { R: 450, turn: 'L', nG: 3, spacing: 9, spans: [90], skews: [0, 0], ext: 0, crossframes: { spacing: 18 } } });
+  const R = G.analyze(F, { crossframe: { diag: { shape: 'L6X6X1/2' } } });
+  const LL = G.liveLoad(R, { permit: { vehicles: [{ name: 'P', w: [60, 60, 60], s: [14, 14] }], single: true, lane: false, gDesign: 1.35 } });
+  const other = structuredClone(LL); for (const q of other.out) if (q.kind === 'B') { q.max = q.pMax * 1.35 / 1.75; q.min = q.pMin * 1.35 / 1.75; }
+  near('permit lateral bending: 1.35 x the permit bimoment, G1 segment 3, ksi', G.girderModel(R, LL, 'G1', {}).m.ext.flPermit.str[2], G.girderModel(R, other, 'G1', {}).m.ext.fl.str[2], 1e-9, 'audit replay');
+  // Steel Line Girder
+  const sc = load('steel-line-girder'), S = sc.LGCheck, m = structuredClone(sc.LG_EXAMPLES.nsba2);
+  m.sections.length = 1; m.pour.on = false; m.loads = { dc1: 1, dc2: 0.25, dw: 0.125, selfWeight: false, misc: 0, steelAdd: 0 };
+  m.spans = [90]; m.ranges = [{ from: 0, to: 90, sec: 'S1' }]; m.bracing.locs = '0 15 30 45 60 75 90';
+  Object.assign(m.df, { roadway: 22, overrideM: 0, overrideV: 0, S: 6, Ng: 4, de: 2, skew: 45 });
+  const off = S.run(structuredClone(m));
+  near('skew 45°: support LL shear without the correction, kip', off.pois[0].VLL[1][0], 75.708, 0.01, 'audit S11');
+  is('skew 45°: the shear correction left off is flagged', off.dfSpan[0].pos.warn.some(w => /^Skewed supports/.test(w)), true);
+  m.df.skewShear = true; near('skew 45°: with the correction, kip', S.run(structuredClone(m)).pois[0].VLL[1][0], 91.060, 0.01, 'audit S11');
+  m.df.skewShear = false; Object.assign(m.df, { roadway: 40, S: 11, skew: 0, overrideM: 1, overrideV: 1 }); m.deck.beff = 132;
+  const cp = structuredClone(m); Object.assign(cp.sections[0], { cpbB: 12, cpbT: 0.75 }); cp.sections.push(Object.assign({}, cp.sections[0], { id: 'plain', cpbB: 0, cpbT: 0 }));
+  cp.ranges = [{ from: 0, to: 22.5, sec: 'plain' }, { from: 22.5, to: 67.5, sec: 'S1' }, { from: 67.5, to: 90, sec: 'plain' }]; cp.fatigue.adtt = 1000;
+  const cr = S.run(structuredClone(cp)), end = cr.checks.filter(c => c.cat === 'fatigue' && c.x === 22.5 && /End of bottom cover plate/.test(c.what));
+  is('fatigue: the end of a welded cover plate is a Category E′ detail (1.25 in. flange)', end.length > 0 && end.every(c => /Category E'/.test(c.note)), true);
+  is('MDX file: cover plates left out are named', sc.MDXWrite.write(cp, cr, {}).notes.some(t => /Cover plates are not written \(22\.5–67\.5 ft\)/.test(t)), true);
+});
+
 (async () => {
   // the .xlsx writer (stored, as Node's VM here has no CompressionStream): a zip the platform's own reader opens
   if (globalThis.__csi) await (async () => { try {

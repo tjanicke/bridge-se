@@ -1190,6 +1190,8 @@ a{color:var(--accent)}
     oor(S, 3.5, 16, 'S (ft)'); oor(ts, 4.5, 12, 'ts (in.)'); oor(L, 20, 240, 'L (ft)'); oor(Kg, 10000, 7000000, 'Kg (in.⁴)');
     if (Nb < 4) out.warn.push('Nb = ' + Nb + ' is below 4; for Nb = 3 the specification requires the lesser of the formula and the lever rule, which is not computed here');
     if (th > 60 * Math.PI / 180 - 1e-9 && Math.abs(+d.skew) > 60) out.warn.push('Skew above 60° is beyond the correction factors; 60° is used');
+    if (th > 1e-9) out.notes.push('Skew ' + (Math.round(Math.abs(+d.skew) * 10) / 10) + '°: moment factor ' + skM.toFixed(3) + (d.skewShear ? ', support shear factor ' + skV.toFixed(3) + ' along the whole girder (4.6.2.2.3c)' : ''));
+    if (th > 1e-9 && !d.skewShear) out.warn.push('Skewed supports, but the support shear increase (Table 4.6.2.2.3c-1, factor ' + (1 + 0.2 * Math.pow(1 / kg, 0.3) * Math.tan(th)).toFixed(3) + ') is off. It applies at the obtuse corners of the exterior and first interior girders; check it on unless the owner\'s provisions say otherwise');
     if (!ext) {
       out.M = (NL >= 2 ? Math.max(m1, m2) : m1) * skM;
       out.V = (NL >= 2 ? Math.max(v1, v2) : v1) * skV;
@@ -1495,7 +1497,7 @@ a{color:var(--accent)}
     });
     // a system analysis gives one live load envelope per case: the design load (ext.ll), the permit (ext.llPermit) and the
     // pedestrian bridge's maintenance vehicle alone, for its rating (ext.llH)
-    const EL = m.ext ? (llc.kind === 'permit' ? m.ext.llPermit : llc.kind === 'H' ? m.ext.llH : m.ext.ll) || null : null, EF = m.ext && m.ext.fl ? m.ext.fl : null;
+    const EL = m.ext ? (llc.kind === 'permit' ? m.ext.llPermit : llc.kind === 'H' ? m.ext.llH : m.ext.ll) || null : null, EF = m.ext ? (llc.kind === 'permit' ? m.ext.flPermit : llc.kind === 'H' ? m.ext.flH : null) || m.ext.fl || null : null;
     for (let i = 0; i < nn; i++) {
       const s = x[i];
       const neg = uni.M[i] < -1e-9;
@@ -2000,6 +2002,15 @@ a{color:var(--accent)}
           if (braceX.has(xr)) details.push({ name: 'Cross-frame connection plate weld toe', cat: fat.stiffCat || "C'", flanges: ['top', 'bottom'], face: 'inner', plate: true });
           else if (nearStiff) details.push({ name: 'Intermediate stiffener weld toe', cat: fat.stiffCat || "C'", flanges: ['top', 'bottom'], face: 'stiffener', plate: true });
           if (Fsplice.has(xr) && sec.type !== 'rolled') details.push({ name: 'Flange butt-weld splice', cat: fat.spliceCat || 'B', flanges: ['top', 'bottom'], face: 'outer' });
+          // ends of partial-length welded cover plates (Table 6.6.1.2.3-1, description 7.1): E where the flange is 0.8 in.
+          // thick or less, E′ above; E′ also applies to plates wider than the flange or without transverse end welds, which
+          // is chosen under Cover plate ends. Checked on the section without the plate, at the range boundary
+          if (Fsplice.has(xr) || m.ranges.some(r => +(+r.to).toFixed(3) === xr)) {
+            const other = p.secs.find(q => q !== id);
+            if (other) { const go = props[other].g;
+              if (go.cbT > 0 && !(g.cbT > 0)) details.push({ name: 'End of bottom cover plate', cat: fat.coverCat || (g.tb > 0.8 ? "E'" : 'E'), flanges: ['bottom'], face: 'outer' });
+              if (go.ctT > 0 && !(g.ctT > 0)) details.push({ name: 'End of top cover plate', cat: fat.coverCat || (g.tt > 0.8 ? "E'" : 'E'), flanges: ['top'], face: 'outer' }); }
+          }
           // stress (tension +) at height y above the bottom of steel for moment M on section q
           const fAt = (M, q, y) => M * 12 * (q.yb - y) / q.I;
           const yOf = (fl, face) => (fl === 'top' ? (face === 'inner' ? g.yw1 : g.d) : (face === 'inner' ? g.yw0 : 0));
@@ -2159,7 +2170,7 @@ a{color:var(--accent)}
     function collectWarnings() {
       const w = [];
       const dfUsed = !(+m.df.overrideM > 0 && +m.df.overrideV > 0) && !dfT;
-      if (dfUsed) { const set = new Set(); dfSpan.forEach(q => { if (!q) return; [q.pos, ...q.neg.map(n => n.r)].forEach(r => r.warn.forEach(t => set.add(t))); }); if (set.size) w.push({ kind: 'Distribution factors', text: 'Empirical formulas used outside their range of applicability: ' + [...set].join('; ') + '. Use a refined analysis and enter the results as overrides or a lane-fraction table.' }); }
+      if (dfUsed) { const set = new Set(), skw = new Set(); dfSpan.forEach(q => { if (!q) return; [q.pos, ...q.neg.map(n => n.r)].forEach(r => r.warn.forEach(t => /^Skewed supports/.test(t) ? skw.add(t) : set.add(t))); }); if (set.size) w.push({ kind: 'Distribution factors', text: 'Empirical formulas used outside their range of applicability: ' + [...set].join('; ') + '. Use a refined analysis and enter the results as overrides or a lane-fraction table.' }); skw.forEach(t => w.push({ kind: 'Distribution factors', text: t + '.' })); }
       const inf = allChecks.filter(c => c.ratio === Infinity).length;
       if (inf) w.push({ kind: 'Instability', text: inf + ' checks have an unbounded ratio: the compression-flange stress reaches the elastic buckling stress under amplified lateral bending (6.10.1.6-4).' });
       return w;
@@ -6052,12 +6063,15 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     for (let j = 0; j < nt; j++) { let p = 0, q = 0; for (let k = 0; k < nk; k++) { const w = (k === 0 || k === nk - 1 ? 0.5 : 1) * ds, v = S[k][j]; if (v > 0) p += v * w; else q -= v * w; } colPos[j] = p * 0.064; colNeg[j] = q * 0.064; }
     const res = {};
     const trP = new Float64Array(nt), trN = new Float64Array(nt), duP = new Float64Array(nt), duN = new Float64Array(nt);
+    const tdP = new Float64Array(nt), tdN = new Float64Array(nt); // deflection: the design truck alone, no tandem (3.6.1.3.2)
     let fP = 0, fN = 0;
     for (let j = 3; j < nt - 3; j++) {
       for (let k = 0; k < nk; k++) A[k] = (fR * S[k][j - 3] + fL * S[k][j + 3]) / 2;
-      let bp = tandem(1), bn = tandem(-1);
+      let bp = 0, bn = 0;
       for (const r of rs) { bp = Math.max(bp, truck(r, 1)); bn = Math.max(bn, truck(r, -1)); }
       if (opt.il120) { bp = Math.max(bp, il120(1)); bn = Math.max(bn, il120(-1)); }
+      if (opt.defl) { tdP[j] = bp * (1 + IM); tdN[j] = bn * (1 + IM); }
+      bp = Math.max(bp, tandem(1)); bn = Math.max(bn, tandem(-1));
       trP[j] = bp * (1 + IM); trN[j] = bn * (1 + IM);
       if (opt.dual) { duP[j] = Math.max(dualBest(1), opt.il120 ? dualIl(1) : 0) * (1 + IM); duN[j] = Math.max(dualBest(-1), opt.il120 ? dualIl(-1) : 0) * (1 + IM); }
       // fatigue: one truck, 30 ft rear spacing, 15%, no lane, wheel factors 1, anywhere with wheels 2 ft inside the curbs
@@ -6065,7 +6079,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     }
     const L = laneSet(nt, opt.W), NL = L.NL;
     for (const sign of [1, -1]) {
-      const col = sign > 0 ? colPos : colNeg, tr = sign > 0 ? trP : trN, dual = sign > 0 ? duP : duN;
+      const col = sign > 0 ? colPos : colNeg, tr = sign > 0 ? trP : trN, dual = sign > 0 ? duP : duN, td = sign > 0 ? tdP : tdN;
       // lanes: left edge a (grid ft) on a half-foot step; truck anywhere with its wheels 2 ft inside the lane; lane load
       // 10 ft wide (or the lane, if narrower), centred
       const n = L.nPos, E = new Float64Array(n), E9 = new Float64Array(n), Et = new Float64Array(n), E25 = new Float64Array(n);
@@ -6073,7 +6087,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
         const a = i * L.step, [j0, j1] = L.laneCols(a), t = L.truckMax(tr, a), t2 = L.truckMax(dual, a);
         let ln = 0; for (let j = j0; j <= j1; j++) ln += col[j] || 0;
         E[i] = t + ln; E9[i] = opt.dual === sign ? 0.9 * (t2 + ln) : 0;
-        if (opt.defl) { Et[i] = t; E25[i] = 0.25 * t + ln; }
+        if (opt.defl) { const tt = L.truckMax(td, a); Et[i] = tt; E25[i] = 0.25 * tt + ln; }
       }
       const bestLanes = arr => { const out = []; for (let m = 1; m <= NL; m++) out.push(laneBest(arr, L, m)); return out; };
       const byM = bestLanes(E), byM9 = opt.dual === sign ? bestLanes(E9) : [];
@@ -6266,7 +6280,9 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     // ---- fℓ per unbraced segment (6.10.1.6): from the warping bimoment, Mℓ = B/h in each flange, fℓ = 6Mℓ/(tf bf²).
     // Strength I: |1.25(DC1 + DC2) + 1.5DW + EL + 1.75LL|, Service II: |DC + DW + EL + 1.3LL|, both in the bottom flange;
     // constructibility: 1.4 × DC1 + EL in each flange (EL: locked-in fit effects, load factor 1.0). The largest in the segment is used for the whole segment
-    const fl = { x0: [], x1: [], str: [], svc: [], conTop: [], conBot: [], MlFat: [] };
+    // one set per live load case, each with its own vehicle's bimoment and load factors: the design load (1.75, 1.3), the
+    // permit (Strength II γ, Service II 1.0) and a pedestrian bridge's maintenance vehicle
+    const flFor = (kMax, kMin, gS, gSv) => { const fl = { x0: [], x1: [], str: [], svc: [], conTop: [], conBot: [], MlFat: [] };
     const Bll = LL.out.filter(r => r.kind === 'B' && r.g === gid);
     const Bdl = (st, u) => { const es = E[st]; let best = null, bd = Infinity; es.forEach(e => { [[e.ua, e.B1], [e.ub, e.B2]].forEach(([uu, B]) => { const d = Math.abs(uu - u); if (d < bd) { bd = d; best = B; } }); }); return best || 0; };
     const flOf = (u, B, which) => { const r = S.rowAt(gid, u), st = S.at(gid, u), Ml = Math.abs(B) / (st.h / 12) * 12; return which === 'top' ? 6 * Ml / (r.tt * r.bt ** 2) : 6 * Ml / (r.tb * r.bb ** 2); };
@@ -6279,20 +6295,24 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
         const B = st => (end ? E[st][j].B2 : E[st][j].B1);
         const d1 = B('steel') + B('deck'), el = B('fit'), d = 1.25 * (d1 + B('dc2')) + 1.5 * B('dw') + el, s0 = d1 + B('dc2') + B('dw') + el;
         const L = Bll.reduce((q, r) => (Math.abs(r.u - u) < 0.05 ? r : q), null);
-        const lmax = L ? L.max : 0, lmin = L ? L.min : 0;
-        str = Math.max(str, flOf(u, d + 1.75 * lmax, 'bot'), flOf(u, d + 1.75 * lmin, 'bot'));
-        svc = Math.max(svc, flOf(u, s0 + 1.3 * lmax, 'bot'), flOf(u, s0 + 1.3 * lmin, 'bot'));
+        const lmax = L ? L[kMax] || 0 : 0, lmin = L ? L[kMin] || 0 : 0;
+        str = Math.max(str, flOf(u, d + gS * lmax, 'bot'), flOf(u, d + gS * lmin, 'bot'));
+        svc = Math.max(svc, flOf(u, s0 + gSv * lmax, 'bot'), flOf(u, s0 + gSv * lmin, 'bot'));
         cT = Math.max(cT, flOf(u, 1.4 * d1 + el, 'top')); cB = Math.max(cB, flOf(u, 1.4 * d1 + el, 'bot'));
         // fatigue: the range of the bottom flange lateral moment Mℓ = B/h, kip-in. (the engine places it at each detail)
         if (L) mf = Math.max(mf, Math.abs(L.fatMax - L.fatMin) / (S.at(gid, u).h / 12) * 12);
       });
       fl.x0.push(braces[k - 1]); fl.x1.push(braces[k]); fl.str.push(str); fl.svc.push(svc); fl.conTop.push(cT); fl.conBot.push(cB); fl.MlFat.push(+mf.toFixed(2));
     }
+    return fl; };
+    const fl = flFor('max', 'min', 1.75, 1.3);
     const ext = { dl, ll };
     if (LL.permit) ext.llPermit = env('pMax', 'pMin', false);
     if (LL.ped && LL.ped.W > 0) ext.llH = env('hMax', 'hMin', false);
     fl.plateW = num(opt.plateW) || 7;
-    if (R.opt.warping) ext.fl = fl;
+    if (R.opt.warping) { ext.fl = fl;
+      if (LL.permit) ext.flPermit = flFor('pMax', 'pMin', +LL.permit.gDesign || 1.35, 1.0);
+      if (LL.ped && LL.ped.W > 0) ext.flH = flFor('hMax', 'hMin', 1.75, 1.3); }
     const spans = g.spans.map(s => +s.L.toFixed(4));
     const sp = g.spans.map(s => s.L), Ng = F.order.length;
     const m = {
@@ -6400,11 +6420,13 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     // on a support line the average over its girders (the deck evens the strain out along the line), else the larger end
     const big = a => (sup ? a.reduce((x, y) => x + y, 0) / a.length : a.reduce((x, y) => (Math.abs(y) > Math.abs(x) ? y : x), 0));
     const stg = s => (R.res[s] ? big(pts.map(([g, u]) => eps(g, u, G.at(R.res[s], g, u).M, R.n3))) * k : 0);
-    const o = { c2, k, dc2: stg('dc2'), dw: stg('dw'), llMax: 0, llMin: 0, fat: 0 };
+    const o = { c2, k, dc2: stg('dc2'), dw: stg('dw'), llMax: 0, llMin: 0, pMax: 0, pMin: 0, fat: 0 };
     // live load: each girder's moment envelope there (the largest girder: trucks load one part of the line at a time)
     if (LL && LL.out) pts.forEach(([g, u]) => { const ms = LL.out.filter(r => r.kind === 'M' && r.g === g); if (!ms.length) return;
       const r = ms.reduce((x, y) => (Math.abs(y.u - u) < Math.abs(x.u - u) ? y : x)), e = M => eps(g, u, M, R.n) * k;
-      o.llMax = Math.max(o.llMax, e(r.max), e(r.min)); o.llMin = Math.min(o.llMin, e(r.max), e(r.min)); o.fat = Math.max(o.fat, Math.abs(e(r.fatMax) - e(r.fatMin))); });
+      o.llMax = Math.max(o.llMax, e(r.max), e(r.min)); o.llMin = Math.min(o.llMin, e(r.max), e(r.min));
+      if (r.pMax != null) { o.pMax = Math.max(o.pMax, e(r.pMax), e(r.pMin || 0)); o.pMin = Math.min(o.pMin, e(r.pMax), e(r.pMin || 0)); } // the permit's own moments (Strength II)
+      o.fat = Math.max(o.fat, Math.abs(e(r.fatMax) - e(r.fatMin))); });
     return Math.max(Math.abs(o.dc2), Math.abs(o.dw), o.llMax, -o.llMin) > 0.25 ? o : null; // below a quarter kip: not worth the mark
   }
   function xfDesign(R, LL, ckIn) {
@@ -6422,14 +6444,14 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
         const N = L => (L ? L[k].members[j].N : 0), dc1 = N(S1) + N(D), el = N(EL), top = /^top chord/.test(m.name), elb = EL ? EL[k].members[j].band || 0 : 0;
         const lls = (LL ? LL.out : []).filter(r => r.kind === 'X' && r.id === b.id && (r.member === m.name || (top && r.tie && r.member.indexOf(m.name + ' ') === 0)));
         // variants: the member alone, and for a top chord with the deck tie added (t = +1) and taken away (t = -1)
-        const vars = top ? [0, 1, -1] : [0], ds = top ? deckStrain(R, b, m, LL) : null, z = ds || { dc2: 0, dw: 0, llMax: 0, llMin: 0, fat: 0 };
+        const vars = top ? [0, 1, -1] : [0], ds = top ? deckStrain(R, b, m, LL) : null, z = ds || { dc2: 0, dw: 0, llMax: 0, llMin: 0, pMax: 0, pMin: 0, fat: 0 };
         let smax = -Infinity, smin = Infinity, fat = 0, llmax = -Infinity, llmin = Infinity, pmx = 0, pmn = 0;
         vars.forEach(t => {
           const dc2 = N(C2) + t * tieOf(C2) + z.dc2, dw = N(W) + t * tieOf(W) + z.dw, r = lls.find(q => (q.tie || 0) === t);
           const lmax = (r ? r.max : 0) + z.llMax, lmin = (r ? r.min : 0) + z.llMin;
           const terms = [[dc1 + dc2, 1.25, 0.9], [dw, 1.5, 0.65], [el, 1, 1]];
           smax = Math.max(smax, comb(terms, lmax, 1) + elb); smin = Math.min(smin, comb(terms, lmin, -1) - elb);
-          if (gP && r) { const pmax = (r.pMax || 0) + z.llMax, pmin = (r.pMin || 0) + z.llMin; smax = Math.max(smax, comb(terms, pmax, 1, gP) + elb); smin = Math.min(smin, comb(terms, pmin, -1, gP) - elb); pmx = Math.max(pmx, pmax); pmn = Math.min(pmn, pmin); }
+          if (gP && r) { const pmax = (r.pMax || 0) + (z.pMax || 0), pmin = (r.pMin || 0) + (z.pMin || 0); smax = Math.max(smax, comb(terms, pmax, 1, gP) + elb); smin = Math.min(smin, comb(terms, pmin, -1, gP) - elb); pmx = Math.max(pmx, pmax); pmn = Math.min(pmn, pmin); }
           llmax = Math.max(llmax, lmax); llmin = Math.min(llmin, lmin); if (r) fat = Math.max(fat, 1.75 * (r.fatMax - r.fatMin + z.fat));
         });
         const row = { id: b.id, gA: b.gA, gB: b.gB, member: m.name, dc1, el, dc2: N(C2), dw: N(W), tie: top ? Math.abs(tieOf(C2)) + Math.abs(tieOf(W)) : 0, deckStrain: ds,

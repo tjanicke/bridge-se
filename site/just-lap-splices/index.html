@@ -260,7 +260,7 @@ a{color:var(--accent)}
     if (I.coating === 'epoxy') return epoxySevere(b, I) ? { v: 1.5, how: 'epoxy-coated, cover < 3db or clear spacing < 6db' } : { v: 1.2, how: 'epoxy-coated, cover ≥ 3db and clear spacing ≥ 6db' };
     return { v: 1.0, how: I.coating === 'galv' ? 'zinc-coated (galvanized)' : 'uncoated' };
   }
-  function cbOf(b, I) { return I.cbOverride != null ? I.cbOverride : Math.min(I.clearCover + b.db / 2, I.spacing / 2); }
+  function cbOf(b, I) { return Math.min(I.clearCover + b.db / 2, I.spacing / 2); } // from the cover and spacing shown, only
   function Ec(I) { return 120000 * I.K1 * Math.pow(I.wc, 2) * Math.pow(I.fc, 0.33); }
 
   // ---------- input validation: blank, non-numeric or contradictory input is an error, never a silent default ----------
@@ -285,7 +285,8 @@ a{color:var(--accent)}
     return { I: o, conflict: 'Saved input from an earlier version has λer = ' + le + ' with As provided / As required = ' + r + (isNum(r) && r > 0 ? ' (1/ratio = ' + (1 / r).toFixed(3) + ')' : '') + '. The current version derives λer from the ratio, so this cannot be carried over unchanged. Choose how to continue; no lengths are shown until you do.' };
   }
   function normalize(inp) {
-    const m = migrate(inp), I = Object.assign(defaults(), m.I);
+    const m = migrate(inp), D = defaults(), I = Object.assign({}, D);
+    for (const k of Object.keys(m.I || {})) if (k in D) I[k] = m.I[k]; // only the visible inputs: an unknown saved field cannot steer the result
     if (m.conflict) I._conflict = m.conflict;
     delete I.lamEr;
     return I;
@@ -367,6 +368,7 @@ a{color:var(--accent)}
       if (fy > 75) W.push('fy > 75.0 ksi: transverse reinforcement per Article 5.7.2.5 (beams) or 5.10.4.3 (columns) is required over the development and splice length.');
     }
     if (big(b)) W.push(b.id + ' bars may not be lap spliced in tension.');
+    if (I.erOnLaps) W.push('λer is applied to the lap length by your choice. The lap class already accounts for excess reinforcement; confirm that this edition permits the further reduction before relying on the shorter lap.');
 
     if (ed === '7') {
       // ---- 7th edition and earlier: Article 5.11.2.1
@@ -877,7 +879,7 @@ const COL = { '10': 'var(--e10)', '9': 'var(--e9)', '8': 'var(--e8)', '7': 'var(
 const KEY = 'lapsplice-v1';
 let I = LapCheck.defaults(), tab = '10', sel = '#6', meta = {};
 let mig = null; // saved input from Version 1: translated only where its lengths are reproduced exactly, otherwise held for review
-try { const s = JSON.parse(localStorage.getItem(KEY) || 'null'); if (s) { const m = LapCheck.migrate(s.I || {}); if (m.notice || m.conflict) mig = m; Object.assign(I, m.I); if (m.conflict && !('erOnDev' in m.I)) delete I.erOnDev; if (s.tab) tab = s.tab; if (s.sel) sel = s.sel; meta = s.meta || {}; } } catch (e) { /* ignore */ }
+try { const s = JSON.parse(localStorage.getItem(KEY) || 'null'); if (s) { const m = LapCheck.migrate(s.I || {}); if (m.notice || m.conflict) mig = m; { const D = LapCheck.defaults(); for (const k of Object.keys(m.I || {})) if (k in D || k === 'lamEr') I[k] = m.I[k]; } if (m.conflict && !('erOnDev' in m.I)) delete I.erOnDev; if (s.tab) tab = s.tab; if (s.sel) sel = s.sel; meta = s.meta || {}; } } catch (e) { /* ignore */ }
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ I, tab, sel, meta })); } catch (e) { /* ignore */ } };
 const f1 = v => (v == null ? '—' : Number.isInteger(v) ? String(v) : v.toFixed(1));
 const f2 = v => (v == null ? '—' : v.toFixed(2));
@@ -997,7 +999,7 @@ function renderDiffs() {
     '<b>8th (2017):</b> the same equations as the 9th Edition (first introduced in the 2015 interims, with the concrete density factor λ from the 2016 interims), so the two give identical lengths. IDOT design guides are based on this edition.',
     '<b>7th (2014) and earlier:</b> ℓ<sub>db</sub> = 1.25A<sub>b</sub>f<sub>y</sub>/√f′<sub>c</sub> ≥ 0.4d<sub>b</sub>f<sub>y</sub>, top bar 1.4, spacing factor 0.8, Class A, B and C laps chosen from Table 5.11.5.3.1-1, and the 12-in. minimum on ℓ<sub>d</sub> not applied to laps.',
     '<b>Benchmarks:</b> every Class A and Class B lap in the IDOT Bridge Manual A3.4 tables is reproduced exactly: Jan. 2025 (10th Edition, 14 tables, f′<sub>c</sub> 3.5 to 8.5 ksi, epoxy and uncoated; 3,248 values) and Jan. 2023 (9th and 8th Editions, 4 tables; 736 values each), with A<sub>tr</sub> = 0 and s = 6 in. for the “s ≥ 6 in.” columns. The Iowa DOT workbook (7th and 8th Editions) is reproduced to its rounding convention.',
-    '<b>All editions:</b> Class B unless A<sub>s</sub> provided ≥ 2A<sub>s</sub> required and ≤ 50% spliced (Class A); laps not less than 12 in.; compression laps 0.5mf<sub>y</sub>d<sub>b</sub> (f<sub>y</sub> ≤ 60 ksi) or m(0.9f<sub>y</sub> − 24)d<sub>b</sub>, not less than 12 in.',
+    '<b>Lap class:</b> 8th–10th editions, Class A when A<sub>s</sub> provided ≥ 2A<sub>s</sub> required and ≤ 50% spliced, otherwise Class B. 7th edition, with A<sub>s</sub> provided ≥ 2A<sub>s</sub> required, Class A up to 75% spliced and Class B above; with less, Class B up to 50% spliced and Class C above. <b>All editions:</b> laps not less than 12 in.; compression laps 0.5mf<sub>y</sub>d<sub>b</sub> (f<sub>y</sub> ≤ 60 ksi) or m(0.9f<sub>y</sub> − 24)d<sub>b</sub>, not less than 12 in.',
   ].map(s => '<li>' + s + '</li>').join('');
 }
 function render() {

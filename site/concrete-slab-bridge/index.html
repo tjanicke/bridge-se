@@ -228,7 +228,7 @@ a{color:var(--accent)}
     if (I.coating === 'epoxy') return epoxySevere(b, I) ? { v: 1.5, how: 'epoxy-coated, cover < 3db or clear spacing < 6db' } : { v: 1.2, how: 'epoxy-coated, cover ≥ 3db and clear spacing ≥ 6db' };
     return { v: 1.0, how: I.coating === 'galv' ? 'zinc-coated (galvanized)' : 'uncoated' };
   }
-  function cbOf(b, I) { return I.cbOverride != null ? I.cbOverride : Math.min(I.clearCover + b.db / 2, I.spacing / 2); }
+  function cbOf(b, I) { return Math.min(I.clearCover + b.db / 2, I.spacing / 2); } // from the cover and spacing shown, only
   function Ec(I) { return 120000 * I.K1 * Math.pow(I.wc, 2) * Math.pow(I.fc, 0.33); }
 
   // ---------- input validation: blank, non-numeric or contradictory input is an error, never a silent default ----------
@@ -253,7 +253,8 @@ a{color:var(--accent)}
     return { I: o, conflict: 'Saved input from an earlier version has λer = ' + le + ' with As provided / As required = ' + r + (isNum(r) && r > 0 ? ' (1/ratio = ' + (1 / r).toFixed(3) + ')' : '') + '. The current version derives λer from the ratio, so this cannot be carried over unchanged. Choose how to continue; no lengths are shown until you do.' };
   }
   function normalize(inp) {
-    const m = migrate(inp), I = Object.assign(defaults(), m.I);
+    const m = migrate(inp), D = defaults(), I = Object.assign({}, D);
+    for (const k of Object.keys(m.I || {})) if (k in D) I[k] = m.I[k]; // only the visible inputs: an unknown saved field cannot steer the result
     if (m.conflict) I._conflict = m.conflict;
     delete I.lamEr;
     return I;

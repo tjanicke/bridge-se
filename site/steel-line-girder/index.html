@@ -1213,6 +1213,8 @@ a{color:var(--accent)}
     oor(S, 3.5, 16, 'S (ft)'); oor(ts, 4.5, 12, 'ts (in.)'); oor(L, 20, 240, 'L (ft)'); oor(Kg, 10000, 7000000, 'Kg (in.⁴)');
     if (Nb < 4) out.warn.push('Nb = ' + Nb + ' is below 4; for Nb = 3 the specification requires the lesser of the formula and the lever rule, which is not computed here');
     if (th > 60 * Math.PI / 180 - 1e-9 && Math.abs(+d.skew) > 60) out.warn.push('Skew above 60° is beyond the correction factors; 60° is used');
+    if (th > 1e-9) out.notes.push('Skew ' + (Math.round(Math.abs(+d.skew) * 10) / 10) + '°: moment factor ' + skM.toFixed(3) + (d.skewShear ? ', support shear factor ' + skV.toFixed(3) + ' along the whole girder (4.6.2.2.3c)' : ''));
+    if (th > 1e-9 && !d.skewShear) out.warn.push('Skewed supports, but the support shear increase (Table 4.6.2.2.3c-1, factor ' + (1 + 0.2 * Math.pow(1 / kg, 0.3) * Math.tan(th)).toFixed(3) + ') is off. It applies at the obtuse corners of the exterior and first interior girders; check it on unless the owner\'s provisions say otherwise');
     if (!ext) {
       out.M = (NL >= 2 ? Math.max(m1, m2) : m1) * skM;
       out.V = (NL >= 2 ? Math.max(v1, v2) : v1) * skV;
@@ -1518,7 +1520,7 @@ a{color:var(--accent)}
     });
     // a system analysis gives one live load envelope per case: the design load (ext.ll), the permit (ext.llPermit) and the
     // pedestrian bridge's maintenance vehicle alone, for its rating (ext.llH)
-    const EL = m.ext ? (llc.kind === 'permit' ? m.ext.llPermit : llc.kind === 'H' ? m.ext.llH : m.ext.ll) || null : null, EF = m.ext && m.ext.fl ? m.ext.fl : null;
+    const EL = m.ext ? (llc.kind === 'permit' ? m.ext.llPermit : llc.kind === 'H' ? m.ext.llH : m.ext.ll) || null : null, EF = m.ext ? (llc.kind === 'permit' ? m.ext.flPermit : llc.kind === 'H' ? m.ext.flH : null) || m.ext.fl || null : null;
     for (let i = 0; i < nn; i++) {
       const s = x[i];
       const neg = uni.M[i] < -1e-9;
@@ -2023,6 +2025,15 @@ a{color:var(--accent)}
           if (braceX.has(xr)) details.push({ name: 'Cross-frame connection plate weld toe', cat: fat.stiffCat || "C'", flanges: ['top', 'bottom'], face: 'inner', plate: true });
           else if (nearStiff) details.push({ name: 'Intermediate stiffener weld toe', cat: fat.stiffCat || "C'", flanges: ['top', 'bottom'], face: 'stiffener', plate: true });
           if (Fsplice.has(xr) && sec.type !== 'rolled') details.push({ name: 'Flange butt-weld splice', cat: fat.spliceCat || 'B', flanges: ['top', 'bottom'], face: 'outer' });
+          // ends of partial-length welded cover plates (Table 6.6.1.2.3-1, description 7.1): E where the flange is 0.8 in.
+          // thick or less, E′ above; E′ also applies to plates wider than the flange or without transverse end welds, which
+          // is chosen under Cover plate ends. Checked on the section without the plate, at the range boundary
+          if (Fsplice.has(xr) || m.ranges.some(r => +(+r.to).toFixed(3) === xr)) {
+            const other = p.secs.find(q => q !== id);
+            if (other) { const go = props[other].g;
+              if (go.cbT > 0 && !(g.cbT > 0)) details.push({ name: 'End of bottom cover plate', cat: fat.coverCat || (g.tb > 0.8 ? "E'" : 'E'), flanges: ['bottom'], face: 'outer' });
+              if (go.ctT > 0 && !(g.ctT > 0)) details.push({ name: 'End of top cover plate', cat: fat.coverCat || (g.tt > 0.8 ? "E'" : 'E'), flanges: ['top'], face: 'outer' }); }
+          }
           // stress (tension +) at height y above the bottom of steel for moment M on section q
           const fAt = (M, q, y) => M * 12 * (q.yb - y) / q.I;
           const yOf = (fl, face) => (fl === 'top' ? (face === 'inner' ? g.yw1 : g.d) : (face === 'inner' ? g.yw0 : 0));
@@ -2182,7 +2193,7 @@ a{color:var(--accent)}
     function collectWarnings() {
       const w = [];
       const dfUsed = !(+m.df.overrideM > 0 && +m.df.overrideV > 0) && !dfT;
-      if (dfUsed) { const set = new Set(); dfSpan.forEach(q => { if (!q) return; [q.pos, ...q.neg.map(n => n.r)].forEach(r => r.warn.forEach(t => set.add(t))); }); if (set.size) w.push({ kind: 'Distribution factors', text: 'Empirical formulas used outside their range of applicability: ' + [...set].join('; ') + '. Use a refined analysis and enter the results as overrides or a lane-fraction table.' }); }
+      if (dfUsed) { const set = new Set(), skw = new Set(); dfSpan.forEach(q => { if (!q) return; [q.pos, ...q.neg.map(n => n.r)].forEach(r => r.warn.forEach(t => /^Skewed supports/.test(t) ? skw.add(t) : set.add(t))); }); if (set.size) w.push({ kind: 'Distribution factors', text: 'Empirical formulas used outside their range of applicability: ' + [...set].join('; ') + '. Use a refined analysis and enter the results as overrides or a lane-fraction table.' }); skw.forEach(t => w.push({ kind: 'Distribution factors', text: t + '.' })); }
       const inf = allChecks.filter(c => c.ratio === Infinity).length;
       if (inf) w.push({ kind: 'Instability', text: inf + ' checks have an unbounded ratio: the compression-flange stress reaches the elastic buckling stress under amplified lateral bending (6.10.1.6-4).' });
       return w;
@@ -4943,7 +4954,8 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     const rolled = ranges.every(g => g.s.type === 'rolled'), plate = ranges.every(g => g.s.type === 'plate');
     if (!rolled && !plate) return { errs: ['Mixed rolled and plate sections cannot be written to one file.'], notes };
     if (rolled && new Set(ranges.map(g => g.s.shape || g.s.name)).size > 1) return { errs: ['Only one rolled shape over the girder can be written.'], notes };
-    if (rolled && ranges.some(g => g.s.cpbB || g.s.cpbT)) notes.push('Cover plates are not written: enter them in the file by hand.');
+    { const cp = ranges.filter(g => (+g.s.cpbB > 0 && +g.s.cpbT > 0) || (+g.s.cptB > 0 && +g.s.cptT > 0));
+      if (cp.length) notes.push('Cover plates are not written (' + cp.map(g => r(g.from) + '–' + r(g.to) + ' ft').join(', ') + '): the file describes the girder without them, so its section properties, resistance and dead load differ from this run. Enter them in the file by hand before comparing results.'); }
     const df = m.df || {}, dk = m.deck || {}, ld = m.loads || {}, fat = m.fatigue || {}, dfl = m.deflection || {};
     const ext = df.girder === 'exterior', haunch = +dk.haunch || 0;
     const C = ['CONCRETE DECK ON STEEL BEAMS', 'ENGLISH INPUT', 'ENGLISH OUTPUT', ext ? 'EXTERIOR BEAM' : 'INTERIOR BEAM', 'LRFD METHOD', 'RATE MODE', 'SELF WEIGHT FOR DEAD LOAD 1', 'SINGLE BEARING STIFFENERS EACH SIDE'];
@@ -5495,6 +5507,7 @@ function renderRail(){
     ${sel('fatigue.stiffCat','Stiffener, connection plate welds',CATOPTS)}
     ${sel('fatigue.spliceCat','Flange butt-weld splices',CATOPTS)}
     ${sel('fatigue.studCat','Shear stud welds',CATOPTS)}
+    ${sel('fatigue.coverCat','Cover plate ends',[['','Auto: E, or E′ for tf > 0.8 in.'],...CATOPTS])}
     ${field('fatigue.dfM','Moment DF override','lanes')}${field('fatigue.dfV','Shear DF override','lanes')}
   </div>${check('fatigue.studs','Shear connectors on the top flange')}
   <p class="hint">Fatigue truck with 30 ft rear spacing and IM = 15%, one-lane DF with multiple presence removed. The infinite-life check (Fatigue I) is used where (ADTT)SL exceeds the Table 6.6.1.2.3-2 value for the detail; otherwise Fatigue II with the finite-life resistance.</p></div></details>`}
@@ -6007,7 +6020,7 @@ function renderDF(){
     $('dfTbl').innerHTML=`<thead><tr><th class="l">Girder</th><th>Lanes NL</th><th>Tubs Nb</th><th>NL/Nb</th><th>Moment</th><th>Shear</th><th>Fatigue M, V</th><th class="l">Formula</th></tr></thead><tbody>
       <tr><td class="l">Each tub</td><td class="n">${D.NL}</td><td class="n">${D.Nb}</td><td class="n">${fmt(D.ratio,2)}</td><td class="n">${fmt(D.M,3)}${ovM?' (override '+fmt(+resModel.df.overrideM,3)+')':''}</td><td class="n">${fmt(D.V,3)}${ovV?' (override '+fmt(+resModel.df.overrideV,3)+')':''}</td><td class="n">${fmt(D.MF,3)}</td><td class="l">${esc(D.govM)}</td></tr>
       ${R.items.map(q=>`<tr><td class="l ${q.ok?'ok':'bad'}" style="white-space:nowrap">${q.ok?'Met':'Not met'}</td><td class="l" colspan="7" style="white-space:normal">6.11.2.3: ${esc(q.txt)}</td></tr>`).join('')}</tbody>`;
-    $('dfNote').innerHTML=[ (ovM||ovV)?'Overrides are set and replace the formula values in the checks.':'', ...D.warn.map(w=>'Outside range: '+w+'.'),
+    $('dfNote').innerHTML=[ (ovM||ovV)?'Overrides are set and replace the formula values in the checks.':'', ...D.warn.map(w=>(/^Skewed supports/.test(w)?'':'Outside range: ')+w+'.'),
       R.ok?'All 6.11.2.3 conditions are met: the distribution factor applies, and St. Venant torsion and cross-section distortion stresses may be neglected.':'Not all 6.11.2.3 conditions are met: the distribution factor is still applied here, but a refined analysis is required (4.6.2.2.2b), and positive flexure is checked as noncompact.',
       'Values are lanes per tub and include multiple presence. The fatigue value is the formula with NL = 1, not divided by 1.2, as in NSBA Design Example 5.'].filter(Boolean).join(' ');
     return;
@@ -6019,7 +6032,7 @@ function renderDF(){
   D.forEach(q=>{ if(!q) return; h+=row(q.span,'Positive',q.L,q.pos); q.neg.forEach(n=>{ h+=row(q.span,'Negative',n.L,n.r); }); });
   $('dfTbl').innerHTML=h+'</tbody>';
   const r0=D.find(Boolean); const notes=r0?r0.pos.notes:[];
-  $('dfNote').innerHTML=[ (ovM||ovV)?'Overrides are set and replace the formula values in the checks.':'', tab?'The imported lane-fraction table replaces these values in the checks.':'', ...notes, ...(r0?r0.pos.warn.map(w=>'Outside range: '+w+'.'):[]),
+  $('dfNote').innerHTML=[ (ovM||ovV)?'Overrides are set and replace the formula values in the checks.':'', tab?'The imported lane-fraction table replaces these values in the checks.':'', ...notes, ...(r0?r0.pos.warn.map(w=>(/^Skewed supports/.test(w)?'':'Outside range: ')+w+'.'):[]),
     `Lanes = ${r0?r0.pos.NL:'—'}, Nb = ${r0?r0.pos.Nb:'—'}. Values are lanes per girder and include multiple presence; fatigue values have it removed. Negative-region values use the average of the adjacent spans.`].filter(Boolean).join(' ');
 }
 
@@ -6140,7 +6153,7 @@ function renderMethod(){
    `<li><b>Service II.</b> 0.95RhFyf for both flanges and web bend-buckling fc ≤ Fcrw where required (6.10.4.2.2). Negative flexure uses the steel + rebar section unless the uncracked option is on.</li>`,
    `<li><b>Fatigue.</b> Stress ranges on the short-term composite section in both positive and negative flexure (6.6.1.2.1). Details: flange base metal or flange-to-web welds along the girder, cross-frame connection plate and stiffener welds at their locations, butt-weld splices at section changes, and stud welds on the top flange. Details in permanent compression of at least twice the maximum fatigue tension are not checked. Special fatigue requirement for webs at stiffened interior panels (6.10.5.3).</li>`,
    `<li><b>Constructibility.</b> Noncomposite steel under the deck weight and construction load, deck placed in one pour: compression-flange yielding, FLB and LTB with Rb = 1.0, web bend-buckling for slender webs, tension-flange yielding, and shear ≤ φvVcr (6.10.3).</li>`,
-   `<li><b>Distribution factors.</b> Interior girders use Tables 4.6.2.2.2b-1 and 4.6.2.2.3a-1. Exterior girders use the largest of the lever rule with one lane (m = 1.2, wheel 2 ft from the barrier face), e × interior for two or more lanes (Tables 4.6.2.2.2d-1, 4.6.2.2.3b-1) and the rigid cross-section reactions of C4.6.2.2.2d-1 with trucks 2 ft from the barrier and lanes 12 ft apart. Skew corrections per 4.6.2.2.2e and 4.6.2.2.3c.</li>`,
+   `<li><b>Distribution factors.</b> Interior girders use Tables 4.6.2.2.2b-1 and 4.6.2.2.3a-1. Exterior girders use the largest of the lever rule with one lane (m = 1.2, wheel 2 ft from the barrier face), e × interior for two or more lanes (Tables 4.6.2.2.2d-1, 4.6.2.2.3b-1) and the rigid cross-section reactions of C4.6.2.2.2d-1 with trucks 2 ft from the barrier and lanes 12 ft apart. Skew corrections: the moment reduction of 4.6.2.2.2e always; the support shear increase of 4.6.2.2.3c only when its option is checked (off by default), and then along the whole girder. Results with skew list the settings used.</li>`,
    `<li><b>Flange lateral bending.</b> Entered fℓ values, plus deck-overhang bracket effects from C6.10.3.4.1 during placement. Strength I: Mu + fℓSxc/3 or Sxt/3 (6.10.7.1.1, 6.10.6.2.3), fbu + fℓ/3 (6.10.8.1). Service II: ff + fℓ/2 for the bottom flange. Constructibility: fbu + fℓ ≤ RhFyc, fbu + fℓ/3 ≤ Fnc, fbu + fℓ ≤ RhFyt. Compression-flange fℓ is amplified by 0.85/(1 − fbu/Fcr) when Lb exceeds ${res.ed===9?'1.2':'1.1'}Lp√(CbRb/(fbu/Fyc)) (6.10.1.6), and fℓ ≤ 0.6Fyf is checked.</li>`,
    `<li><b>Deck placement sequence.</b> Each stage is a separate stiffness analysis with hardened pours composite. Flange stresses accumulate stage by stage on the section that existed when each increment was applied. Each stage is checked to 6.10.3.2 with the noncomposite resistance and the top flange taken as braced where the deck has hardened, plus shear (6.10.3.3) and deck tension in hardened pours (6.10.3.2.4). Bracket lateral bending is applied wherever the deck is not yet hardened.</li>`,
    `<li><b>Load rating.</b> MBE LRFR design-load rating, RF = (φc φs φ R − γDC DC − γDW DW) / (γLL (LL + IM)), inventory and operating, Strength I and Service II, at every point. φc φs is not taken below 0.85, and φs is not applied to shear. A rating factor above 10 is displayed as N/A where the factored live-load effect is less than 0.1% of the resistance (for example near zero-moment points); it is still calculated. Every rating factor of 10 or less, including zero and negative values, is always shown. HL-93 rating factors are not converted to tons.</li>`,
