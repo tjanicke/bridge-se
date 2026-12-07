@@ -3581,6 +3581,14 @@ input,select,textarea{--line:var(--field-line);--line-2:var(--field-line)}
         const interior = k > 0 && k < last, Pn = interior ? Math.min(steelP(secAt(model, res, sup[k])), 0.45 * fc * beff * ts) : 0;
         const PT = Pp + Pn, Lr = Math.abs(b - a), Fr = Rsp ? PT * Lr / Rsp : 0, P = Math.hypot(PT, Fr), nReq = P / Qr;
         out.regions.push({ x0: Math.min(a, b), x1: Math.max(a, b), span: i + 1, Pp, Pn, F: Fr, P, nReq, pStr: Lr > 0 ? Lr * 12 * n / nReq : Infinity, interior });
+        // where the section changes inside the region (a cover plate or flange ends), the studs between that point and
+        // the support must also carry the force the smaller steel section there can develop
+        const sEnd = k === i ? a : b, lo = Math.min(a, b), hi = Math.max(a, b);
+        (model.ranges || []).map(r => +r.to).filter(xc => xc > lo + 0.5 && xc < hi - 0.5).forEach(xc => {
+          const xs = xc + (sEnd < xc ? -0.01 : 0.01), Pc = Math.min(0.85 * fc * beff * ts, steelP(secAt(model, res, xs))) + Pn;
+          const Lc = Math.abs(sEnd - xc), Fc = Rsp ? Pc * Lc / Rsp : 0, Pq = Math.hypot(Pc, Fc), nq = Pq / Qr;
+          out.regions.push({ x0: Math.min(sEnd, xc), x1: Math.max(sEnd, xc), span: i + 1, Pp: Pc - Pn, Pn, F: Fc, P: Pq, nReq: nq, pStr: Lc > 0 ? Lc * 12 * n / nq : Infinity, interior, at: xc });
+        });
       });
     }
     // zones: at the points of interest, the smaller of the fatigue and strength pitch, rounded down to the increment
@@ -3588,7 +3596,7 @@ input,select,textarea{--line:var(--field-line);--line-2:var(--field-line)}
     // with the closer pitch, so the layout stays buildable
     const inc = +opt.inc > 0 ? +opt.inc : 3, minZ = +opt.minZone > 0 ? +opt.minZone : 10;
     const xs = [0].concat(res.pois.map(p => p.x)).concat([L]).filter((v, k, a) => k === 0 || v > a[k - 1] + 1e-6);
-    const req = x => { const r = out.regions.find(q => x >= q.x0 - 1e-6 && x <= q.x1 + 1e-6); const f = pf.filter(q => Math.abs(q.x - x) < 1e-6).reduce((a, q) => Math.min(a, q.p), Infinity); return Math.min(pmax, r ? r.pStr : Infinity, f); };
+    const req = x => { const r = out.regions.filter(q => x >= q.x0 - 1e-6 && x <= q.x1 + 1e-6).reduce((a, q) => Math.min(a, q.pStr), Infinity); const f = pf.filter(q => Math.abs(q.x - x) < 1e-6).reduce((a, q) => Math.min(a, q.p), Infinity); return Math.min(pmax, r, f); };
     const quant = pr => { const q = Math.floor(pr / inc + 1e-9) * inc; return q >= pmin - 1e-9 ? q : Math.max(0.25, Math.floor(pr * 4 + 1e-9) / 4); };
     for (let k = 0; k < xs.length - 1; k++) {
       const a = xs[k], b = xs[k + 1], pr = Math.min(req(a), req(b)), p = quant(pr);
@@ -3605,7 +3613,10 @@ input,select,textarea{--line:var(--field-line);--line-2:var(--field-line)}
       for (let j = out.zones.length - 1; j > 0; j--) if (out.zones[j].p === out.zones[j - 1].p) { out.zones[j - 1].x1 = out.zones[j].x1; out.zones[j - 1].ng = out.zones[j - 1].ng || out.zones[j].ng; out.zones.splice(j, 1); }
     }
     out.zones.forEach(z => { z.rows = Math.ceil((z.x1 - z.x0) * 12 / z.p - 1e-9); z.count = z.rows * n; });
-    out.regions.forEach(r => { r.nProv = out.zones.reduce((s, z) => s + Math.max(0, Math.min(z.x1, r.x1) - Math.max(z.x0, r.x0)) * 12 / z.p * n, 0); r.ok = r.nProv >= r.nReq - 1e-6; });
+    // studs provided in a region: the rows actually placed in it (first row at each zone's start, then at the pitch), so the
+    // count is whole rows, not the region length over the pitch
+    const rowsAt = []; out.zones.forEach(z => { for (let j = 0; j < z.rows; j++) rowsAt.push(z.x0 + j * z.p / 12); });
+    out.regions.forEach(r => { r.nProv = rowsAt.filter(x => x >= r.x0 - 1e-6 && x < r.x1 - 1e-6 || (r.x1 >= L - 1e-6 && Math.abs(x - r.x1) < 1e-6)).length * n; r.ok = r.nProv >= r.nReq - 1e-6; });
     if (out.zones.some(z => z.ng)) notes.push(`Required pitch is under 6d (${frac(pmin)} in.) somewhere: use more studs per row or a larger diameter.`);
     const bt = Math.min(...res.secTable.map(t => t.P.g.bt)), need = (n - 1) * 4 * d + d + 2;
     if (bt < need) notes.push(`${n} studs across a ${frac(bt)} in. top flange: 4d apart and 1 in. from the edges needs ${frac(need)} in.`);
@@ -5096,7 +5107,7 @@ const W_SHAPES={
 const baseCommon={
  deck:{ts:8,haunch:2,beff:108,btrib:null,n:8,fc:4,Ar:8.6,yr:4,fyr:60}, Fy:50,
  loads:{dc1:1.10,misc:5,steelAdd:0,selfWeight:true,deckAuto:false,haunchAuto:false,wc:150,dc2:0.35,dw:0.45}, bracing:{locs:'',Lb:20},
- df:{S:9,tsDF:0,overrideM:0,overrideV:0,useTable:false,table:null,girder:'interior',Ng:5,roadway:0,de:2,skew:0,skewShear:false,rigid:true},
+ df:{S:9,tsDF:0,overrideM:0,overrideV:0,useTable:false,table:null,girder:'interior',Ng:5,roadway:0,de:2,skew:0,skewShear:true,rigid:true},
  flb:{on:false,str:0,svc:0,conTop:0,conBot:0,bracket:false,bo:3.5,tso:0,share:0.5,forms:0.04,screed:0.085,rail:0.025,walk:0.125,fm:3,bh:36,bv:0},
  pour:{on:false,pours:[],wet:0,nCast:'n',checkSingle:true,useFinal:true},
  code:{edition:'10',eta:1.0},

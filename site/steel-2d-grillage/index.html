@@ -3558,6 +3558,14 @@ input,select,textarea{--line:var(--field-line);--line-2:var(--field-line)}
         const interior = k > 0 && k < last, Pn = interior ? Math.min(steelP(secAt(model, res, sup[k])), 0.45 * fc * beff * ts) : 0;
         const PT = Pp + Pn, Lr = Math.abs(b - a), Fr = Rsp ? PT * Lr / Rsp : 0, P = Math.hypot(PT, Fr), nReq = P / Qr;
         out.regions.push({ x0: Math.min(a, b), x1: Math.max(a, b), span: i + 1, Pp, Pn, F: Fr, P, nReq, pStr: Lr > 0 ? Lr * 12 * n / nReq : Infinity, interior });
+        // where the section changes inside the region (a cover plate or flange ends), the studs between that point and
+        // the support must also carry the force the smaller steel section there can develop
+        const sEnd = k === i ? a : b, lo = Math.min(a, b), hi = Math.max(a, b);
+        (model.ranges || []).map(r => +r.to).filter(xc => xc > lo + 0.5 && xc < hi - 0.5).forEach(xc => {
+          const xs = xc + (sEnd < xc ? -0.01 : 0.01), Pc = Math.min(0.85 * fc * beff * ts, steelP(secAt(model, res, xs))) + Pn;
+          const Lc = Math.abs(sEnd - xc), Fc = Rsp ? Pc * Lc / Rsp : 0, Pq = Math.hypot(Pc, Fc), nq = Pq / Qr;
+          out.regions.push({ x0: Math.min(sEnd, xc), x1: Math.max(sEnd, xc), span: i + 1, Pp: Pc - Pn, Pn, F: Fc, P: Pq, nReq: nq, pStr: Lc > 0 ? Lc * 12 * n / nq : Infinity, interior, at: xc });
+        });
       });
     }
     // zones: at the points of interest, the smaller of the fatigue and strength pitch, rounded down to the increment
@@ -3565,7 +3573,7 @@ input,select,textarea{--line:var(--field-line);--line-2:var(--field-line)}
     // with the closer pitch, so the layout stays buildable
     const inc = +opt.inc > 0 ? +opt.inc : 3, minZ = +opt.minZone > 0 ? +opt.minZone : 10;
     const xs = [0].concat(res.pois.map(p => p.x)).concat([L]).filter((v, k, a) => k === 0 || v > a[k - 1] + 1e-6);
-    const req = x => { const r = out.regions.find(q => x >= q.x0 - 1e-6 && x <= q.x1 + 1e-6); const f = pf.filter(q => Math.abs(q.x - x) < 1e-6).reduce((a, q) => Math.min(a, q.p), Infinity); return Math.min(pmax, r ? r.pStr : Infinity, f); };
+    const req = x => { const r = out.regions.filter(q => x >= q.x0 - 1e-6 && x <= q.x1 + 1e-6).reduce((a, q) => Math.min(a, q.pStr), Infinity); const f = pf.filter(q => Math.abs(q.x - x) < 1e-6).reduce((a, q) => Math.min(a, q.p), Infinity); return Math.min(pmax, r, f); };
     const quant = pr => { const q = Math.floor(pr / inc + 1e-9) * inc; return q >= pmin - 1e-9 ? q : Math.max(0.25, Math.floor(pr * 4 + 1e-9) / 4); };
     for (let k = 0; k < xs.length - 1; k++) {
       const a = xs[k], b = xs[k + 1], pr = Math.min(req(a), req(b)), p = quant(pr);
@@ -3582,7 +3590,10 @@ input,select,textarea{--line:var(--field-line);--line-2:var(--field-line)}
       for (let j = out.zones.length - 1; j > 0; j--) if (out.zones[j].p === out.zones[j - 1].p) { out.zones[j - 1].x1 = out.zones[j].x1; out.zones[j - 1].ng = out.zones[j - 1].ng || out.zones[j].ng; out.zones.splice(j, 1); }
     }
     out.zones.forEach(z => { z.rows = Math.ceil((z.x1 - z.x0) * 12 / z.p - 1e-9); z.count = z.rows * n; });
-    out.regions.forEach(r => { r.nProv = out.zones.reduce((s, z) => s + Math.max(0, Math.min(z.x1, r.x1) - Math.max(z.x0, r.x0)) * 12 / z.p * n, 0); r.ok = r.nProv >= r.nReq - 1e-6; });
+    // studs provided in a region: the rows actually placed in it (first row at each zone's start, then at the pitch), so the
+    // count is whole rows, not the region length over the pitch
+    const rowsAt = []; out.zones.forEach(z => { for (let j = 0; j < z.rows; j++) rowsAt.push(z.x0 + j * z.p / 12); });
+    out.regions.forEach(r => { r.nProv = rowsAt.filter(x => x >= r.x0 - 1e-6 && x < r.x1 - 1e-6 || (r.x1 >= L - 1e-6 && Math.abs(x - r.x1) < 1e-6)).length * n; r.ok = r.nProv >= r.nReq - 1e-6; });
     if (out.zones.some(z => z.ng)) notes.push(`Required pitch is under 6d (${frac(pmin)} in.) somewhere: use more studs per row or a larger diameter.`);
     const bt = Math.min(...res.secTable.map(t => t.P.g.bt)), need = (n - 1) * 4 * d + d + 2;
     if (bt < need) notes.push(`${n} studs across a ${frac(bt)} in. top flange: 4d apart and 1 in. from the edges needs ${frac(need)} in.`);
@@ -6035,15 +6046,24 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     if (w < 12 - 1e-9) { NL = 1; wl = w; }
     else if (w >= 20 - 1e-9 && w <= 24 + 1e-9) { NL = 2; wl = w / 2; }
     else { NL = Math.max(1, Math.floor(w / 12 + 1e-9)); wl = Math.min(12, w / NL); }
-    const step = 0.5, nPos = Math.max(1, Math.floor((w - wl) / step + 1e-9) + 1), off = Math.ceil(wl / step - 1e-9);
+    // positions on a step of at most 0.5 ft that divides the lane width exactly, so lanes of any width (two half-width
+    // lanes of a 22.25 ft roadway) can sit side by side and reach both curbs
+    const off = Math.max(1, Math.ceil(wl / 0.5 - 1e-9)), step = wl > 0 ? wl / off : 0.5, nPos = Math.max(1, Math.floor((w - wl) / step + 1e-6) + 1);
     const narrow = wl < 10 - 1e-9;
+    // a roadway narrower than the 6 ft wheel gauge cannot carry a highway vehicle at all
+    if (w < 6 - 1e-9) throw new Error('The roadway is ' + (Math.round(w * 100) / 100) + ' ft wide, narrower than a truck’s 6 ft wheel gauge: highway (HL-93) loading does not apply. Use the pedestrian bridge loading.');
     const trucks = a => { if (narrow) { const c = Math.min(Math.max(a + wl / 2, 3), nt - 4); return [c, c]; } return [a + 5, a + wl - 5]; };
     // greatest truck effect arr (per column, 0 where a truck cannot stand) for centres in [c0, c1], linear between columns
     const at = (arr, c) => { const j = Math.floor(c + 1e-9), f = c - j; return f < 1e-9 ? (arr[j] || 0) : (1 - f) * (arr[j] || 0) + f * (arr[j + 1] || 0); };
     const truckMax = (arr, a) => { const [c0, c1] = trucks(a); let t = Math.max(at(arr, c0), at(arr, c1));
       for (let c = Math.ceil(c0 - 1e-9); c <= c1 + 1e-9; c++) t = Math.max(t, arr[c] || 0); return t; };
     const laneCols = a => { const n = Math.max(1, Math.min(10, Math.floor(wl + 1e-9))), j0 = Math.min(Math.max(0, Math.round(a + (wl - n) / 2)), Math.max(0, nt - n)); return [j0, j0 + n - 1]; };
-    return { NL, wl, W: w, nPos, step, off, narrow, trucks, truckMax, laneCols };
+    // a single vehicle anywhere on the roadway (fatigue truck, single permit): wheels 2 ft inside the curbs, or centred on
+    // a roadway under 10 ft (the same rule as the design truck there)
+    const anyMax = arr => { if (w < 10 - 1e-9) return at(arr, Math.min(Math.max(w / 2, 3), nt - 4));
+      const c0 = 5, c1 = w - 5; let t = Math.max(at(arr, c0), at(arr, c1));
+      for (let c = Math.ceil(c0 - 1e-9); c <= c1 + 1e-9; c++) t = Math.max(t, arr[c] || 0); return t; };
+    return { NL, wl, W: w, nPos, step, off, narrow, trucks, truckMax, laneCols, anyMax };
   }
   // best total over m non-overlapping lanes (m = 1..NL), times the multiple presence factor: per-position values E
   function laneBest(E, L, m) {
@@ -6089,7 +6109,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     const res = {};
     const trP = new Float64Array(nt), trN = new Float64Array(nt), duP = new Float64Array(nt), duN = new Float64Array(nt);
     const tdP = new Float64Array(nt), tdN = new Float64Array(nt); // deflection: the design truck alone, no tandem (3.6.1.3.2)
-    let fP = 0, fN = 0;
+    let fP = 0, fN = 0; const ftP = new Float64Array(nt), ftN = new Float64Array(nt); // fatigue truck centred on column j
     for (let j = 3; j < nt - 3; j++) {
       for (let k = 0; k < nk; k++) A[k] = (fR * S[k][j - 3] + fL * S[k][j + 3]) / 2;
       let bp = 0, bn = 0;
@@ -6100,9 +6120,10 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
       trP[j] = bp * (1 + IM); trN[j] = bn * (1 + IM);
       if (opt.dual) { duP[j] = Math.max(dualBest(1), opt.il120 ? dualIl(1) : 0) * (1 + IM); duN[j] = Math.max(dualBest(-1), opt.il120 ? dualIl(-1) : 0) * (1 + IM); }
       // fatigue: one truck, 30 ft rear spacing, 15%, no lane, wheel factors 1, anywhere with wheels 2 ft inside the curbs
-      if (j >= 5 && j < nt - 5) { for (let k = 0; k < nk; k++) A[k] = (S[k][j - 3] + S[k][j + 3]) / 2; fP = Math.max(fP, truck(st(30), 1, true) * 1.15); fN = Math.max(fN, truck(st(30), -1, true) * 1.15); }
+      { for (let k = 0; k < nk; k++) A[k] = (S[k][j - 3] + S[k][j + 3]) / 2; ftP[j] = truck(st(30), 1, true) * 1.15; ftN[j] = truck(st(30), -1, true) * 1.15; }
     }
     const L = laneSet(nt, opt.W), NL = L.NL;
+    fP = L.anyMax(ftP); fN = L.anyMax(ftN);
     for (const sign of [1, -1]) {
       const col = sign > 0 ? colPos : colNeg, tr = sign > 0 ? trP : trN, dual = sign > 0 ? duP : duN, td = sign > 0 ? tdP : tdN;
       // lanes: left edge a (grid ft) on a half-foot step; truck anywhere with its wheels 2 ft inside the lane; lane load
@@ -6116,6 +6137,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
       }
       const bestLanes = arr => { const out = []; for (let m = 1; m <= NL; m++) out.push(laneBest(arr, L, m)); return out; };
       const byM = bestLanes(E), byM9 = opt.dual === sign ? bestLanes(E9) : [];
+      if (!byM.every(Number.isFinite)) throw new Error('The design lanes could not be placed on the ' + (Math.round(L.W * 100) / 100) + ' ft roadway.'); // never read an impossible placement as zero
       res[sign] = { v: Math.max(0, ...byM, ...byM9), byM, byM9, fat: sign > 0 ? fP : fN, NL, narrow: L.narrow };
       // deflection (2.5.2.6.2, 3.6.1.3.2): all design lanes loaded, the larger of the truck alone or 25% truck + lane
       if (opt.defl) res[sign].defl = Math.max(bestLanes(Et)[NL - 1], bestLanes(E25)[NL - 1]);
@@ -6272,7 +6294,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     F.members.forEach(c => { if (c.gA === gid) bx.add(X(c.uA)); if (c.gB === gid) bx.add(X(c.uB)); });
     const braces = [...bx].filter(v => v > -1e-6 && v < X(x1) + 1e-6).map(v => +Math.max(0, Math.min(X(x1), v)).toFixed(4)).sort((a, b) => a - b).filter((v, i, a) => !i || v - a[i - 1] > 0.01);
     // ---- the grid's dead load: element ends along the girder (left and right values at every node)
-    const dl = { x: [], dc1M: [], dc1V: [], dc2M: [], dc2V: [], dwM: [], dwV: [], signM: [] };
+    const dl = { x: [], dc1M: [], dc1V: [], dc2M: [], dc2V: [], dwM: [], dwV: [], signM: [] }; let elOpp = null;
     const els = (st) => R.res[st].gRes.filter(e => e.g === gid);
     // EL (locked-in fit effects): its major-axis moments and shears ride with DC1 (so factored 1.25 rather than 1.0, a small
     // difference: they are minor next to DC1); its lateral bending is taken at 1.0 below. Zero without SDLF / TDLF
@@ -6283,6 +6305,9 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
         const u = end ? e.ub : e.ua; if (u < x0 - 1e-6 || u > x1 + 1e-6) return;
         const M = st => (end ? E[st][k].M2 : E[st][k].M1), V = st => (end ? E[st][k].V1 - E[st][k].w * E[st][k].L : E[st][k].V1);
         dl.x.push(X(u)); dl.dc1M.push(M('steel') + M('deck') + M('fit')); dl.dc1V.push(V('steel') + V('deck') + V('fit'));
+        // EL folded into DC1 takes DC1's factors (1.25 or 0.90, 1.40 in construction) instead of 1.0: where it opposes DC1
+        // the factored demand can be low by up to 0.25 EL (0.40 EL in construction), so those points are reported
+        { const d1 = M('steel') + M('deck'), el = M('fit'); if (el * d1 < 0 && Math.abs(el) > Math.max(1, 0.02 * Math.abs(d1)) && (!elOpp || Math.abs(el) > Math.abs(elOpp.el))) elOpp = { x: X(u), el, d1 }; }
         dl.dc2M.push(M('dc2')); dl.dc2V.push(V('dc2')); dl.dwM.push(M('dw')); dl.dwV.push(V('dw')); dl.signM.push(M('deck'));
       });
     });
@@ -6365,7 +6390,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
       ext,
     };
     void sp;
-    return { gid, x0, m };
+    return { gid, x0, m, elOpp };
   }
 
   // grid live-load deflection against span / ratio (2.5.2.6.2), per girder and span
@@ -6390,10 +6415,15 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
       const gm = girderModel(R, LL, gid, opt);
       let r = null, err = null;
       try { r = LG.run(gm.m); } catch (e) { err = e.message; }
-      res.push({ gid, x0: gm.x0, model: gm.m, r, err });
+      res.push({ gid, x0: gm.x0, model: gm.m, r, err, elOpp: gm.elOpp });
     });
+    // the erection (fit) load rides with DC1 in the girder checks: where it opposes DC1 the factored demand may be low,
+    // so the checks there are not final until EL is classified (Table 3.4.1-1, γEL = 1.0) and carried on its own
+    const op = res.filter(g => g.elOpp), warns = op.length ? ['The erection (fit) load is factored with DC1 (1.25, or 1.40 in construction) in the girder checks. It opposes DC1 at '
+      + op.map(g => g.gid + ' ' + (Math.round(g.elOpp.x * 10) / 10) + ' ft (EL ' + Math.round(g.elOpp.el) + ' k-ft against DC1 ' + Math.round(g.elOpp.d1) + ' k-ft)').join(', ')
+      + ', where the factored moment can be low by up to 0.25 EL (0.40 EL in construction): treat girder checks there as provisional, or confirm them with EL at 1.0. Cross-frame forces carry EL at 1.0.'] : [];
     // pedestrian bridges: span / 360 under the pedestrian load alone (Guide Spec 5.2.1)
-    return { girders: res, deflection: deflectionChecks(R, LL, LL.ped ? 360 : num((opt || {}).ratio) || DEF.ratio) };
+    return { girders: res, warns, deflection: deflectionChecks(R, LL, LL.ped ? 360 : num((opt || {}).ratio) || DEF.ratio) };
   }
 
   // ---------- cross-frame member design forces (kip, tension +), AASHTO LRFD 10th edition ----------
@@ -6936,7 +6966,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
       });
       if (XD) {
         Fl.h1('Cross-frame member design forces');
-        Fl.para('Kip, tension positive. Strength I: 1.25 / 0.90 DC, 1.50 / 0.65 DW, 1.0 EL with its band, 1.75 LL+I; construction 1.4 DC1 + EL; Fatigue I 1.75 × range. Top chords on composite frames take the deck tie either way' + (XD.rows.some(r => r.deckStrain) ? ', and on frames skewed to the girders the deck\'s longitudinal strain' : '') + '.', { size: 8.4, color: Fl.pal.mute });
+        Fl.para('Kip, tension positive. Strength I: 1.25 / 0.90 DC, 1.50 / 0.65 DW, 1.0 EL with its band, 1.75 LL+I' + (LL && LL.permit ? '; Strength II with the permit at ' + (+LL.permit.gDesign || 1.35) + ' LL+I, the larger of the two governs' : '') + '; construction 1.4 DC1 + EL; Fatigue I 1.75 × range. Top chords on composite frames take the deck tie either way' + (XD.rows.some(r => r.deckStrain) ? ', and on frames skewed to the girders the deck\'s longitudinal strain' : '') + '.', { size: 8.4, color: Fl.pal.mute });
         Fl.table([{ h: 'Frame', w: 0.7 }, { h: 'Member', w: 1.3 }, { h: 'DC1', w: 0.65, a: 'r' }, { h: 'EL', w: 0.6, a: 'r' }, { h: 'DC2', w: 0.6, a: 'r' }, { h: 'DW', w: 0.6, a: 'r' }, { h: 'LL+I max / min', w: 1.15, a: 'r' }, { h: 'Strength I max / min', w: 1.25, a: 'r' }, { h: 'Constr. max / min', w: 1.15, a: 'r' }, { h: 'Fatigue', w: 0.7, a: 'r' }],
           XD.rows.map(r => [r.id, r.member + (r.tie ? ' ±tie' : '') + (r.deckStrain ? ' +strain' : ''), fx(r.dc1, 1), fx(r.el, 1), fx(r.dc2, 1), fx(r.dw, 1), fx(r.llMax, 1) + ' / ' + fx(r.llMin, 1), fx(r.strMax, 1) + ' / ' + fx(r.strMin, 1), fx(r.conMax, 1) + ' / ' + fx(r.conMin, 1), fx(r.fatigue, 1)]), { size: 6.8 });
         Fl.h1('Cross-frame member checks');
@@ -8633,7 +8663,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
       const meta = Object.assign({}, doc.report); document.querySelectorAll('#repCard [data-rep]').forEach(el => { meta[el.dataset.rep] = el.value.trim(); });
       // the live-load note describes the load this run used: highway HL-93, or a pedestrian bridge, with any permit
       const llNote = !LLc ? 'Live load: not run.' : LLc.ped ? 'Dead load is staged: DC1 steel and deck on the steel grid, DC2 and DW on the long-term composite grid (3n). Live load is the pedestrian bridge loading (AASHTO Guide Spec): 90 psf placed where it adds to each effect' + (LLc.ped.W > 0 ? ', or the maintenance vehicle' : '') + ', no dynamic load allowance and no fatigue truck.' : null;
-      const notes = G.CALC_NOTES.map((t, i) => (i === 1 && llNote ? llNote : t)).concat(LLc && LLc.perm ? ['Permit trucks are run as a separate case for Strength II, with their own load factor and 33% dynamic load allowance.'] : [], AR.warns || []);
+      const notes = G.CALC_NOTES.map((t, i) => (i === 1 && llNote ? llNote : t)).concat(LLc && LLc.permit ? ['Permit vehicles (' + LLc.permit.vehicles.map(v => v.name || 'permit').join(', ') + ') are a separate Strength II case: load factor ' + (+LLc.permit.gDesign || 1.35) + ', dynamic load allowance ' + Math.round((+LLc.permit.IM || 0) * 100) + '%, ' + (LLc.permit.single ? 'a single vehicle on the bridge' : 'with the design load in the other lanes') + '. Each girder check is the worse of Strength I and Strength II.'] : [], AR.warns || [], (typeof CK !== 'undefined' && CK && CK.warns) || []);
       const bytes = await G.calcBook({ F, R: AR, LL: LLc, CK: CKc, XD: LLc ? XD : null, doc: clone(doc), meta, mode: b.dataset.mode, notes, appVersion: '', root: window, figs: { xf: xfFigs(520), girders: CKc ? gelFigs(1000) : [] } });
       const base = (meta.structure || 'grillage').replace(/[^\w.-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60) || 'grillage';
       download(base + (b.dataset.mode === 'full' ? '_calc-book' : '_calc-summary') + '.pdf', bytes, 'application/pdf');
@@ -8791,7 +8821,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
   $('#btnXfDesCsv') && ($('#btnXfDesCsv').onclick = () => {
     if (!XD) return; const f3 = v => (+v).toFixed(3);
     const ck = k => (k && k.kind !== 'A' ? ['"' + k.label + '"', f3(k.L), f3(k.Lr), f3(k.Prt), f3(k.Prc), f3(k.ratio), k.slOk ? 'ok' : 'over'] : [k ? '"' + k.label + '"' : '', '', '', '', '', '', '']);
-    const t = ['crossframe,girder_a,girder_b,member,dc1,el,el_band,dc2,dw,llim_max,llim_min,strength1_max,strength1_min,construction_max,construction_min,fatigue1_range,deck_tie_added,deck_strain_dc2,deck_strain_dw,deck_strain_ll_max,deck_strain_ll_min,section,length_in,l_over_r,phi_pn_tension,phi_pn_compression,ratio,slenderness'].concat(XD.rows.map(r => [r.id, r.gA, r.gB, r.member, f3(r.dc1), f3(r.el), f3(r.elBand), f3(r.dc2), f3(r.dw), f3(r.llMax), f3(r.llMin), f3(r.strMax), f3(r.strMin), f3(r.conMax), f3(r.conMin), f3(r.fatigue), r.tie ? 'yes' : 'no'].concat(r.deckStrain ? [f3(r.deckStrain.dc2), f3(r.deckStrain.dw), f3(r.deckStrain.llMax), f3(r.deckStrain.llMin)] : ['', '', '', '']).concat(ck(r.check)).map(csvCell).join(','))).join('\n');
+    const t = ['crossframe,girder_a,girder_b,member,dc1,el,el_band,dc2,dw,llim_max,llim_min,' + (LL && LL.permit ? 'strength_I_or_II_max,strength_I_or_II_min,' : 'strength1_max,strength1_min,') + 'construction_max,construction_min,fatigue1_range,deck_tie_added,deck_strain_dc2,deck_strain_dw,deck_strain_ll_max,deck_strain_ll_min,section,length_in,l_over_r,phi_pn_tension,phi_pn_compression,ratio,slenderness'].concat(XD.rows.map(r => [r.id, r.gA, r.gB, r.member, f3(r.dc1), f3(r.el), f3(r.elBand), f3(r.dc2), f3(r.dw), f3(r.llMax), f3(r.llMin), f3(r.strMax), f3(r.strMin), f3(r.conMax), f3(r.conMin), f3(r.fatigue), r.tie ? 'yes' : 'no'].concat(r.deckStrain ? [f3(r.deckStrain.dc2), f3(r.deckStrain.dw), f3(r.deckStrain.llMax), f3(r.deckStrain.llMin)] : ['', '', '', '']).concat(ck(r.check)).map(csvCell).join(','))).join('\n');
     const b = $('#btnXfDesCsv'); const done = () => { b.textContent = 'Copied'; setTimeout(() => { b.textContent = 'Copy CSV'; }, 1500); };
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(done, () => { download('crossframe-design-forces.csv', t, 'text/csv'); done(); }); else { download('crossframe-design-forces.csv', t, 'text/csv'); done(); }
   });
@@ -8824,7 +8854,8 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
         if (R.errs && R.errs.length) throw new Error(R.errs.join(' '));
         CK = G.runChecks(R, LL, LGe, clone(doc.analysis.checks || CK0())); ckKey = key;
         const bad = CK.girders.filter(g => g.err);
-        if (bad.length) $('#ckMsgs').innerHTML = bad.map(g => `<div class="msg err" role="alert"><b>${esc(g.gid)} could not be checked</b><span>${esc(g.err)}</span></div>`).join('');
+        $('#ckMsgs').innerHTML = bad.map(g => `<div class="msg err" role="alert"><b>${esc(g.gid)} could not be checked</b><span>${esc(g.err)}</span></div>`).join('')
+          + (CK.warns || []).map(t => `<div class="msg wrn" role="status"><b>Provisional</b><span>${esc(t)}</span></div>`).join('');
         const n = CK.girders.reduce((a, g) => a + (g.r ? g.r.checks.length : 0), 0);
         $('#ckStatus').textContent = `${n.toLocaleString()} checks on ${CK.girders.length} girders · ${((performance.now() - t0) / 1000).toFixed(1)} s`;
         if (!ckSel || !CK.girders.some(g => g.gid === ckSel)) ckSel = CK.girders[0].gid;

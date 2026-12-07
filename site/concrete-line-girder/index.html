@@ -744,7 +744,7 @@ input,select,textarea{--line:var(--field-line);--line-2:var(--field-line)}
     const lossBy = new Map(beams.map(b => [b.i, lrfdLosses(b)])); // LFD: replaced below by the 9.16.2 losses once the dead loads are known
     let losses = lossBy.get(Lb0.i); // the longest beam: shown in the losses table
     let dT = losses.dT, fpe = losses.fpe, fpt = losses.fpt, dES = losses.dES, fcgp = losses.fcgp, ratio = losses.ratio, dLT = losses.dLT, dCorr = losses.dCorr;
-    const LS = Lb => lossBy.get(beams.reduce((a, q) => (Math.abs(q.Lb - Lb) < Math.abs(a.Lb - Lb) ? q : a)).i); // the losses of the beam of length Lb
+    const LS = (Lb, bm) => lossBy.get(bm && lossBy.has(bm.i) ? bm.i : beams.reduce((a, q) => (Math.abs(q.Lb - Lb) < Math.abs(a.Lb - Lb) ? q : a)).i); // that beam's losses (by length only where the beam is not given)
 
     // ----- section geometry for strength -----
     const ttop = kind === 'deck' ? shp.tTop : shp.ttf, btop = kind === 'deck' ? shp.b : shp.btf; // DG 3.5: b = beam width
@@ -823,10 +823,10 @@ input,select,textarea{--line:var(--field-line);--line-2:var(--field-line)}
     // development / transfer at distance z (ft) from the beam end
     const harpF = m.harp > 0 ? +m.harp : 0.4; // hold-down points from each end, fraction of beam length
     const kapD = lfd ? 1.0 : (h > 24 ? 1.6 : 1.0); // bonded development factor (5.9.4.3.2; 1.0 for LFD 9.28)
-    function strandState(g, z, Lb) {
+    function strandState(g, z, Lb, bm) {
       const dd = Math.min(z, Lb - z); // nearer end
       const s = (dd - g.Ldb) * 12; // in. past bond start
-      const fpe = LS(Lb).fpe, ld = (g.Ldb > 0 ? 2.0 : kapD) * (fl0.fps - 2 / 3 * fpe) * d; // this beam's prestress and development length
+      const fpe = LS(Lb, bm).fpe, ld = (g.Ldb > 0 ? 2.0 : kapD) * (fl0.fps - 2 / 3 * fpe) * d; // this beam's prestress and development length
       const tr = clamp(s / lt, 0, 1);
       let fx;
       if (s <= 0) fx = 0; else if (s < lt) fx = fpe * s / lt; else if (s < ld) fx = fpe + (fl0.fps - fpe) * (s - lt) / (ld - lt); else fx = fl0.fps;
@@ -835,16 +835,16 @@ input,select,textarea{--line:var(--field-line);--line-2:var(--field-line)}
       const slope = g.draped && dd < hd ? (g.yE - g.yC) / (hd * 12) : 0; // rise per in.
       return { tr, fx, y, slope, rf: fx / fl0.fps };
     }
-    function prestress(z, Lb, fp) { // force and eccentricity with stress fp in fully transferred strands
+    function prestress(z, Lb, fp, bm) { // force and eccentricity with stress fp in fully transferred strands
       let F = 0, Fy = 0;
-      strands.forEach(g => { const s = strandState(g, z, Lb); const f = g.n * Aps1 * fp * s.tr; F += f; Fy += f * s.y; });
+      strands.forEach(g => { const s = strandState(g, z, Lb, bm); const f = g.n * Aps1 * fp * s.tr; F += f; Fy += f * s.y; });
       return { F, e: F > 0 ? yb - Fy / F : 0 };
     }
     // Iowa BDM 5.4.1.4.1.4: stresses on the transformed section with the bonded strands (debonded lengths excluded) at modular
     // ratio nS; the deck transformed to beam concrete; prestress before elastic shortening (the transformed section includes it)
-    function trSec(z, Lb, nS) {
+    function trSec(z, Lb, nS, bm) {
       let At = A, Ay = A * yb; const list = [];
-      strands.forEach(g => { const q = strandState(g, z, Lb); if (q.tr <= 0 && !(Math.min(z, Lb - z) > g.Ldb)) return; const a = g.n * Aps1 * (nS - 1); At += a; Ay += a * q.y; list.push([a, q.y]); });
+      strands.forEach(g => { const q = strandState(g, z, Lb, bm); if (q.tr <= 0 && !(Math.min(z, Lb - z) > g.Ldb)) return; const a = g.n * Aps1 * (nS - 1); At += a; Ay += a * q.y; list.push([a, q.y]); });
       const ybt = Ay / At; let It = I + A * (yb - ybt) ** 2; list.forEach(([a, y]) => { It += a * (y - ybt) ** 2; });
       return { A: At, yb: ybt, I: It, Sb: It / ybt, St: It / (h - ybt) };
     }
@@ -855,9 +855,9 @@ input,select,textarea{--line:var(--field-line);--line-2:var(--field-line)}
     }
     // concrete stresses (top, bottom of beam) from a strand force F with gross eccentricity e on transformed section t
     const psOn = (F, e, t) => { const et = t.yb - (yb - e); return { t: F / t.A - F * et / t.St, b: F / t.A + F * et / t.Sb }; };
-    function developed(z, Lb, filt) { // effective (developed) area and centroid
+    function developed(z, Lb, filt, bm) { // effective (developed) area and centroid
       let Ae = 0, Ay = 0, Afx = 0;
-      strands.forEach(g => { const s = strandState(g, z, Lb); if (filt && !filt(s)) return; const a = g.n * Aps1 * s.rf; Ae += a; Ay += a * s.y; Afx += g.n * Aps1 * s.fx; });
+      strands.forEach(g => { const s = strandState(g, z, Lb, bm); if (filt && !filt(s)) return; const a = g.n * Aps1 * s.rf; Ae += a; Ay += a * s.y; Afx += g.n * Aps1 * s.fx; });
       return { Ae, y: Ae > 0 ? Ay / Ae : 0, T: Afx };
     }
 
@@ -1101,7 +1101,7 @@ input,select,textarea{--line:var(--field-line);--line-2:var(--field-line)}
     if (lfd) { beams.forEach(b => lossBy.set(b.i, lfdLosses(b))); losses = lossBy.get(Lb0.i); dT = losses.dT; fpe = losses.fpe; fpt = losses.fpt; }
     { const fs = [...lossBy.values()].map(q => q.fpe), lo = Math.min(...fs), hi = Math.max(...fs);
       losses.byBeam = beams.map(b => { const q = lossBy.get(b.i); return { span: b.i + 1, Lb: b.Lb, dES: q.dES, dT: q.dT, fpe: q.fpe, fpt: q.fpt }; });
-      if (hi - lo > 0.05) warn.push('Beams of different lengths: prestress losses are computed for each beam (f_pe ' + lo.toFixed(1) + '–' + hi.toFixed(1) + ' ksi); the losses table shows the longest beam.'); }
+      if (hi - lo > 0.05) warn.push('Prestress losses differ between beams (by length or, for refined losses, by the moments on each) and each beam uses its own. Effective prestress f_pe by beam: ' + losses.byBeam.map((q, k) => 'beam ' + (k + 1) + ' (' + q.Lb.toFixed(2) + ' ft) ' + q.fpe.toFixed(1) + ' ksi').join(', ') + '. The losses table shows the longest beam.'); }
     // midspan flexure with all strands sets the strand stress for development (5.9.4.3.2; LFD 9.28.1)
     const fl0 = flexAt(ApsF, yF);
     const kap = lfd ? 1.0 : (h > 24 ? 1.6 : 1.0);
@@ -1326,11 +1326,11 @@ input,select,textarea{--line:var(--field-line);--line-2:var(--field-line)}
         return wN * u * (Lm - u) / 2 - wN * Lc * Lc / 2;
       };
       [...zs].filter(z => z > 0 && z <= Lb / 2 + 1e-9).sort((a, b2) => a - b2).forEach(z => {
-        const ps = prestress(z, Lb, LS(Lb).fpt);
+        const ps = prestress(z, Lb, LS(Lb, b).fpt, b);
         const M = Mlift(z) * 12;
         let ft = ps.F / A - ps.F * ps.e / St + M / St, fb = ps.F / A + ps.F * ps.e / Sb - M / Sb;
         let trR = null;
-        if (iowa) { const tI = trSec(z, Lb, EPx / Eci), pi = prestress(z, Lb, fpbt), q = psOn(pi.F, pi.e, tI); ft = q.t + M / tI.St; fb = q.b - M / tI.Sb;
+        if (iowa) { const tI = trSec(z, Lb, EPx / Eci, b), pi = prestress(z, Lb, fpbt, b), q = psOn(pi.F, pi.e, tI); ft = q.t + M / tI.St; fb = q.b - M / tI.Sb;
           trR = { n: EPx / Eci, A: tI.A, yb: tI.yb, I: tI.I, St: tI.St, Sb: tI.Sb, Fi: pi.F, et: tI.yb - (yb - pi.e) }; }
         release.push(Object.assign({ z, Lb, F: ps.F, e: ps.e, M: M / 12, ft, fb, ratioC: Math.max(ft, fb) / fciC, ratioT: Math.max(-ft, -fb, 0) / fciT }, trR ? { tr: trR } : {}));
       });
@@ -1381,7 +1381,7 @@ input,select,textarea{--line:var(--field-line);--line-2:var(--field-line)}
       const b = p.beam;
       if (p.z != null) {
         const z = p.z, Lb = b.Lb;
-        const ps = prestress(z, Lb, LS(Lb).fpe); p.Fs = ps.F; p.e = ps.e;
+        const ps = prestress(z, Lb, LS(Lb, b).fpe, b); p.Fs = ps.F; p.e = ps.e;
         const Snt = St, Snb = Sb;
         const Sct = comp ? cs.St : St, Scb = comp ? cs.Sb : Sb;
         const M1 = p.MDC1 * 12, M2 = (p.MDC2 + p.MDW) * 12, ML = Math.max(p.MLLp, 0) * 12, MF = Math.max(p.MFLp, 0) * 12;
@@ -1399,8 +1399,8 @@ input,select,textarea{--line:var(--field-line);--line-2:var(--field-line)}
         if (iowa) {
           // transformed sections: initial prestress and the beam weight at n = Ep/Eci, time-dependent loss, the rest of DC1 on the
           // noncomposite and DC2, DW and live load on the composite section at n = Ep/Ec (BDM 5.4.1.4.1.4, 5.4.1.4.1.6)
-          const tI = trSec(z, Lb, EPx / Eci), tF = trSec(z, Lb, EPx / Eb), tC = comp ? trComp(tF) : tF;
-          const pi = prestress(z, Lb, fpbt), pl = prestress(z, Lb, dLT), qi = psOn(pi.F, pi.e, tI), ql = psOn(pl.F, pl.e, tF);
+          const tI = trSec(z, Lb, EPx / Eci, b), tF = trSec(z, Lb, EPx / Eb, b), tC = comp ? trComp(tF) : tF;
+          const pi = prestress(z, Lb, fpbt, b), pl = prestress(z, Lb, dLT, b), qi = psOn(pi.F, pi.e, tI), ql = psOn(pl.F, pl.e, tF);
           const Mbw = (p.MDC1 - p.MDC1a) * 12, Ma = p.MDC1a * 12, M2c = comp ? M2 : 0, M2n = comp ? 0 : M2;
           const fT0 = qi.t - ql.t + Mbw / tI.St + (Ma + M2n) / tF.St, fB0 = qi.b - ql.b - Mbw / tI.Sb - (Ma + M2n) / tF.Sb;
           p.ftB = fT0 + M2c / tC.St; p.ftA = p.ftB + ML / tC.St;
@@ -1412,7 +1412,7 @@ input,select,textarea{--line:var(--field-line);--line-2:var(--field-line)}
             eI: tI.yb - (yb - pi.e), eF: tF.yb - (yb - pl.e), Mbw, Ma, M2c, M2n, ML, MF, fT0, fB0 };
         }
         // positive flexure with developed strands
-        const dv = developed(z, Lb, flexFilt);
+        const dv = developed(z, Lb, flexFilt, b);
         p.flex = flexAt(dv.Ae, dv.y, dv.T);
         p.Mr = p.flex.phi * p.flex.Mn;
         // minimum reinforcement (5.6.3.3)
@@ -1467,7 +1467,7 @@ input,select,textarea{--line:var(--field-line);--line-2:var(--field-line)}
           const b = beams[bi]; const z = bi === k - 1 ? b.Lb - lt / 12 : lt / 12;
           const x = b.xa - ext + z;
           const q = addPoiLate(x, 'transfer from pier');
-          const ps = prestress(z, b.Lb, LS(b.Lb).fpe);
+          const ps = prestress(z, b.Lb, LS(b.Lb, b).fpe, b);
           const M1 = q.MDC1 * 12, M2 = (q.MDC2 + q.MDW) * 12, MLn = Math.min(q.MLLn, 0) * 12, MFn = Math.min(q.MFLn, 0) * 12;
           const crq = crackedNeg(sa.As, sa.ds); // As at the pier carried to the flange check (DG 3.4)
           const S2 = crq.Sbc;
@@ -1571,8 +1571,8 @@ input,select,textarea{--line:var(--field-line);--line-2:var(--field-line)}
         const useNeg = cont && p.MuN < 0 && Math.abs(p.MuN) > Math.abs(p.MuP);
         const Mu = useNeg ? Math.abs(p.MuN) : Math.abs(p.MuP);
         const Vu = Math.max(Math.abs(p.VuP), Math.abs(p.VuN));
-        const rf = sqp(fc), ps = prestress(z, Lb, LS(Lb).fpe);
-        let ny = 0, nn = 0; strands.forEach(g => { const q = strandState(g, z, Lb); ny += g.n * q.y; nn += g.n; });
+        const rf = sqp(fc), ps = prestress(z, Lb, LS(Lb, b).fpe, b);
+        let ny = 0, nn = 0; strands.forEach(g => { const q = strandState(g, z, Lb, b); ny += g.n * q.y; nn += g.n; });
         const yAll = ny / nn, dP = hc - yAll, dRaw = useNeg ? AsAt(p.x).ds : dP, dS = Math.max(dRaw, 0.8 * hc);
         const Vd = Math.abs(p.VDC1 + p.VDC2 + p.VDW), Md = Math.abs(p.MDC1 + p.MDC2 + p.MDW);
         // Vi: factored shear from the loading that gives Mmax (9.20.2.2), not the shear envelope
@@ -1591,9 +1591,10 @@ input,select,textarea{--line:var(--field-line);--line-2:var(--field-line)}
         const Vci = Math.max(0.6 * rf * bv * dS + Vd + Vi * Mcr / Mmax, 1.7 * rf * bv * dS);
         const yc = comp ? Math.min(cs.yb, h - ttop) : yb; // composite centroid, or the web–flange junction when it lies in the flange
         const fpc = comp ? ps.F / A - ps.F * ps.e * (yc - yb) / I + p.MDC1 * 12 * (yc - yb) / I : ps.F / A;
-        let Vp = 0; strands.forEach(g => { if (!g.draped) return; const q = strandState(g, z, Lb); Vp += g.n * Aps1 * LS(Lb).fpe * q.tr * Math.sin(Math.atan(q.slope)); });
+        let Vp = 0; strands.forEach(g => { if (!g.draped) return; const q = strandState(g, z, Lb, b); Vp += g.n * Aps1 * LS(Lb, b).fpe * q.tr * Math.sin(Math.atan(q.slope)); });
         const Vcw = (3.5 * rf + 0.3 * fpc) * bv * dS + Vp, Vc = Math.min(Vci, Vcw);
         const Vs0 = st.Av * fyv * dS / st.s, VsMax = 8 * rf * bv * dS, Vs = Math.min(Vs0, VsMax), Vn = Vc + Vs;
+        const VnRev = Math.min(Vci, Vcw - 2 * Math.abs(Vp)) + Vs; // reverse shear: Vp (in Vcw) works against it
         const sReq = Vu / phiV - Vc > 0 ? st.Av * fyv * dS / (Vu / phiV - Vc) : Infinity;
         const smax = Vs0 > 4 * rf * bv * dS ? Math.min(0.375 * hc, 12) : Math.min(0.75 * hc, 24);
         const AvMin = 0.05 * bv * st.s / fyv; // 9-31: 50b′s/fsy with fsy in psi
@@ -1605,7 +1606,7 @@ input,select,textarea{--line:var(--field-line);--line-2:var(--field-line)}
           hs = { bvi, d: dP, rough, ties, AvhMin, vnh, sTie, over500: Vu / phiV > 0.5 * bvi * dP };
           iRatio = Vni > 0 ? Vui / (phiV * Vni) : 99;
         }
-        return { x: p.x, z, frac, useNeg, Mu, Vu, MDC1: p.MDC1, MDC2: p.MDC2, MDW: p.MDW, MLLp: p.MLLp, MLLn: p.MLLn, VDC1: p.VDC1, VDC2: p.VDC2, VDW: p.VDW, VLLp: p.VLLp, VLLn: p.VLLn, dualGov: false, stSrc: st.src,
+        return { x: p.x, z, frac, useNeg, Mu, Vu, VnRev, MDC1: p.MDC1, MDC2: p.MDC2, MDW: p.MDW, MLLp: p.MLLp, MLLn: p.MLLn, VDC1: p.VDC1, VDC2: p.VDC2, VDW: p.VDW, VLLp: p.VLLp, VLLn: p.VLLn, dualGov: false, stSrc: st.src,
           dv: dS, de: dRaw, Vp, es: null, beta: null, theta: 45, Vc, Vs, Vn, method: 'lfd', simp: { lfd: true, Vd, Vi, VuM, VLc, Md, Mmax, Mcr, fpeT, fdT, It, Yt, F: ps.F, e: ps.e, fpc, yc, Vci, Vcw, Vs0, VsMax, rf },
           ratio: Vu / (phiV * Vn), Av: st.Av, s: st.s, sReq, smax, sRatio: Math.max(st.s / smax, st.s / sTie), AvMin, AvRatio: AvMin / st.Av, Vui, Vni, iRatio, hs,
           Treq: null, Tmax: null, TreqUsed: null, Tprov: null, lRatio: null, phiF: 1, tags: p.tags, xFace };
@@ -1622,13 +1623,13 @@ input,select,textarea{--line:var(--field-line);--line-2:var(--field-line)}
         const hcomp = hc;
         let de, a, AsT = 0, ApsT2 = 0;
         const half = hcomp / 2;
-        const dvd = developed(z, Lb, s => (useNeg ? s.y >= half : s.y < half));
+        const dvd = developed(z, Lb, s => (useNeg ? s.y >= half : s.y < half), b);
         if (useNeg) { const sa = AsAt(p.x); AsT = sa.As; de = sa.ds; a = p.fneg ? p.fneg.a : 0; }
-        else { const all = developed(z, Lb); de = hcomp - all.y; a = all.Ae > 0 ? flexPos(all.Ae, all.y).a : 0; } // DG 3.4 / WisDOT: de and a from all developed strands
+        else { const all = developed(z, Lb, null, b); de = hcomp - all.y; a = all.Ae > 0 ? flexPos(all.Ae, all.y, all.T).a : 0; } // DG 3.4 / WisDOT: de and a from all developed strands
         ApsT2 = dvd.Ae; // developed area (DG: area x % development)
         const dv = Math.max(de - a / 2, 0.9 * de, 0.72 * hcomp);
         // Vp from draped strands
-        let Vp = 0; strands.forEach(g => { if (!g.draped) return; const s = strandState(g, z, Lb); Vp += g.n * Aps1 * s.fx * Math.sin(Math.atan(s.slope)); });
+        let Vp = 0; strands.forEach(g => { if (!g.draped) return; const s = strandState(g, z, Lb, b); Vp += g.n * Aps1 * s.fx * Math.sin(Math.atan(s.slope)); });
         const dd = Math.min(z, Lb - z) * 12, fpo = 0.7 * FPU * clamp(dd / lt, 0, 1);
         const Mu_ = Math.max(Mu * 12, Math.abs(Vu - Vp) * dv);
         let es = (Mu_ / dv + Math.abs(Vu - Vp) - ApsT2 * fpo) / (ES * AsT + EP * ApsT2);
@@ -1643,7 +1644,7 @@ input,select,textarea{--line:var(--field-line);--line-2:var(--field-line)}
         const method = shearMethod === 'simplified' && !belowMin ? 'simplified' : 'general';
         if (method === 'simplified') {
           // 5.7.3.4.3: Vc = min(Vci, Vcw); Vp enters through Vcw only
-          const rf = Math.sqrt(fc), ps = prestress(z, Lb, LS(Lb).fpe);
+          const rf = Math.sqrt(fc), ps = prestress(z, Lb, LS(Lb, b).fpe, b);
           const Vd = Math.abs(p.VDC1 + p.VDC2 + p.VDW), Md = p.MDC1 + p.MDC2 + p.MDW;
           // Vi from the loading that gives Mmax (5.7.3.4.3), dead loads factored toward the same direction, never above Vu
           // the permanent-load factors are those of the maximum-moment combination (as in factorP): the maximum factor
@@ -1683,7 +1684,7 @@ input,select,textarea{--line:var(--field-line);--line-2:var(--field-line)}
         // longitudinal reinforcement (5.7.3.5)
         const VsL = Math.min(Vs, Vu / phiV);
         const Treq = Mu * 12 / (dv * (useNeg ? (p.fneg ? p.fneg.phi : 0.9) : 1.0)) + Math.max(Vu / phiV - VpN - 0.5 * VsL, 0) * cot;
-        const Tprov = useNeg ? AsT * 60 : developed(z, Lb, s => s.y < half).T;
+        const Tprov = useNeg ? AsT * 60 : developed(z, Lb, s => s.y < half, b).T;
         // 5.7.3.5: where the reaction or load at the maximum-moment location puts the compression face in direct compression,
         // the tension-side reinforcement need not exceed that required to resist the maximum moment alone
         const mx = useNeg ? b.maxNeg : b.maxPos;
@@ -1698,7 +1699,7 @@ input,select,textarea{--line:var(--field-line);--line-2:var(--field-line)}
       beams.forEach(b => {
         const bp = pois.filter(p => p.beam === b && p.z != null && p.Mr > 0);
         const mp = bp.reduce((a, p) => (!a || p.MuP > a.MuP ? p : a), null);
-        if (mp) b.maxPos = { Mu: mp.MuP, Mr: mp.Mr, T: developed(mp.z, b.Lb, s => s.y < hc / 2).T, x: mp.x };
+        if (mp) b.maxPos = { Mu: mp.MuP, Mr: mp.Mr, T: developed(mp.z, b.Lb, s => s.y < hc / 2, b).T, x: mp.x };
         const pn = pois.filter(p => p.MrN > 0 && p.x >= supX[b.i] - 1e-6 && p.x <= supX[b.i + 1] + 1e-6);
         const mn = pn.reduce((a, p) => (!a || -p.MuN > -a.MuN ? p : a), null);
         if (mn) b.maxNeg = { Mu: -mn.MuN, Mr: mn.MrN, T: AsAt(mn.x).As * 60, x: mn.x };
@@ -1741,7 +1742,7 @@ input,select,textarea{--line:var(--field-line);--line-2:var(--field-line)}
       else if (simpV) Object.assign(p, concurrentLRFD(x, 'r', dualAt(x), i, gPs.V));
       factorP(p);
       p.g = gP; p.gNeg = gN;
-      const dvp = developed(p.z, b.Lb, flexFilt); p.flex = flexAt(dvp.Ae, dvp.y, dvp.T);
+      const dvp = developed(p.z, b.Lb, flexFilt, b); p.flex = flexAt(dvp.Ae, dvp.y, dvp.T);
       if (cont && p.MuN < 0) { const sa = AsAt(x); p.fneg = flexNeg(sa.As, sa.ds); if (lfd) p.fneg.phi = 0.9; }
       return p;
     }
@@ -1751,7 +1752,7 @@ input,select,textarea{--line:var(--field-line);--line-2:var(--field-line)}
     beams.forEach((b, bi) => {
       if (bi > 0 && beams.slice(0, bi).some(q => Math.abs(q.Lnc - b.Lnc) < 1e-6)) return;
       const Lin = b.Lb * 12;
-      const psC = prestress(b.Lb / 2, b.Lb, LS(b.Lb).fpt), psE = prestress(Math.min(lt / 12 + 1e-6, b.Lb / 2), b.Lb, LS(b.Lb).fpt);
+      const psC = prestress(b.Lb / 2, b.Lb, LS(b.Lb, b).fpt, b), psE = prestress(Math.min(lt / 12 + 1e-6, b.Lb / 2), b.Lb, LS(b.Lb, b).fpt, b);
       const anyDrape = strands.some(g => g.draped);
       const Ft = psC.F;
       const Dcp = (anyDrape ? Ft * Lin ** 2 / (Eci * I) * (0.0983 * psC.e + 0.0267 * psE.e) : Ft * Lin ** 2 * psC.e / (8 * Eci * I)) * 1.80;
@@ -1772,7 +1773,7 @@ input,select,textarea{--line:var(--field-line);--line-2:var(--field-line)}
         // long-term multipliers 1 (simple), ¾ (end span), ½ (interior span of a continuous bridge)
         const nI = EPx / Eci, N = 200, Lbi = b.Lb * 12; let dP = 0, dW = 0;
         for (let k = 0; k < N; k++) {
-          const zz = (k + 0.5) / N * b.Lb, t = trSec(zz, b.Lb, nI), pi = prestress(zz, b.Lb, fpbt), et = t.yb - (yb - pi.e);
+          const zz = (k + 0.5) / N * b.Lb, t = trSec(zz, b.Lb, nI, b), pi = prestress(zz, b.Lb, fpbt, b), et = t.yb - (yb - pi.e);
           const mb = (zz * 12 <= Lbi / 2 ? zz * 12 : Lbi - zz * 12) / 2, dz = Lbi / N;
           dP += pi.F * et / (Eci * t.I) * mb * dz; dW += wBeam / 12 * (zz * 12) * (Lbi - zz * 12) / 2 / (Eci * t.I) * mb * dz;
         }
@@ -1861,8 +1862,10 @@ input,select,textarea{--line:var(--field-line);--line-2:var(--field-line)}
       // lower RF. The resistance is the one for the governing design shear (the other direction's demand is smaller, so
       // its resistance by the general procedure is not lower)
       const q = demandsAtCached(s.x), sg0 = Math.abs(q.VuP) >= Math.abs(q.VuN) ? 1 : -1;
-      const cap = Math.max(phiC, 0.85) * phiV * s.Vn;
       [sg0, -sg0].forEach((sg, i) => {
+        // the reverse direction: the harped strands' vertical component Vp, which helped the governing direction, now
+        // acts against it (5.7.3.3), so it is taken off twice (a bound that leaves out the change in strain)
+        const cap = Math.max(phiC, 0.85) * phiV * Math.max(0, s.Vn - (i > 0 ? 2 * Math.abs(s.Vp || 0) : 0));
         const VD = sg * (dlF(q.VDC1, sg) + dlF(q.VDC2, sg) + dwF(q.VDW, sg));
         const VL = sg > 0 ? Math.max(q.VLLp, 0) : -Math.min(q.VLLn, 0);
         if (i > 0 && !(VL > 1e-9)) return;
@@ -1900,7 +1903,7 @@ input,select,textarea{--line:var(--field-line);--line-2:var(--field-line)}
           const yps = yb - p.e;
           const dS = comp ? nP * (p.MDC1a * 12 * p.e / I + (p.MDC2 + p.MDW) * 12 * (cs.yb - yps) / cs.I) : nP * (p.MDC1a + p.MDW) * 12 * p.e / I;
           const lS = comp ? nP * p.MLLp * 12 * (cs.yb - yps) / cs.I : nP * p.MLLp * 12 * p.e / I;
-          const fpeB = LS(p.beam ? p.beam.Lb : Lb0.Lb).fpe;
+          const fpeB = LS(p.beam ? p.beam.Lb : Lb0.Lb, p.beam).fpe;
           if (lS > 1e-9) Rr.rows.push({ lim: 'Prestressing steel', basis: '0.8f*y inventory, 0.9f*y operating', x: p.x, span: p.span, cap: 0.8 * fyS, capOp: 0.9 * fyS, dead: fpeB + dS, fpe: fpeB, dS, ll: lS, inv: (0.8 * fyS - fpeB - dS) / lS, op: (0.9 * fyS - fpeB - dS) / lS });
         }
         if (p.MrN != null && p.MLLn < -1e-6) {
@@ -1909,8 +1912,9 @@ input,select,textarea{--line:var(--field-line);--line-2:var(--field-line)}
         }
       });
       shear.forEach(sq => {
-        const q = demandsAtCached(sq.x), sg0 = Math.abs(q.VuP) >= Math.abs(q.VuN) ? 1 : -1, cap = phiV * sq.Vn;
-        [sg0, -sg0].forEach((sg, i) => { // both directions (see the LRFR rating)
+        const q = demandsAtCached(sq.x), sg0 = Math.abs(q.VuP) >= Math.abs(q.VuN) ? 1 : -1;
+        [sg0, -sg0].forEach((sg, i) => { // both directions (see the LRFR rating): Vp works against the reverse direction
+          const cap = phiV * Math.max(0, i > 0 && sq.VnRev != null ? sq.VnRev : sq.Vn);
           const VD = sg * A1 * (q.VDC1 + q.VDC2 + q.VDW), VL = sg > 0 ? Math.max(q.VLLp, 0) : -Math.min(q.VLLn, 0);
           if (i > 0 && !(VL > 1e-9)) return;
           Rr.rows.push({ lim: 'Strength shear', dir: sg > 0 ? '+V' : '−V', x: sq.x, span: sq.span, cap, dead: VD, ll: VL, inv: RFa(cap, VD, VL, A2i), op: RFa(cap, VD, VL, A2o) });

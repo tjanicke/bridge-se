@@ -1235,25 +1235,35 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     map.models.forEach(m => m.cuts.forEach(c => { dj.add(c.dj); c.segs.forEach(s => s.areas.forEach(a => areas.add(a))); }));
     const S = newData(), errs = [], bad = [];
     const col = (f, n) => f.indexOf(n);
-    const put = (M, k, c, v) => { let o = M.get(k); if (!o) { o = Object.create(null); M.set(k, o); } if (!(c in o)) o[c] = v; }; // repeated stations: the first; case names are plain keys
+    // one value per object and case: a repeated row with a different value (two reactions for one joint and case, or a
+    // multi-step case) is a conflict that holds the case out, as between workbooks. Frame forces repeat by station: the
+    // first station of each member is used, and only a different value at that same station conflicts
+    const dups = [], same0 = (a, b) => (Array.isArray(a) ? a.every((x, i) => same0(x, b[i])) : Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(a), Math.abs(b)));
+    const put = (M, k, c, v, kind) => { let o = M.get(k); if (!o) { o = Object.create(null); M.set(k, o); }
+      if (!(c in o)) o[c] = v; else if (!same0(o[c], v) && dups.length < 200) dups.push({ kind, key: k, case: c, was: o[c], now: v, file: name + ' (repeated in the workbook)' }); };
+    const st0 = new Map();
     const need = (t, names) => { const miss = names.filter(n => col(t.fields, n) < 0); if (miss.length) { errs.push(t.table + ': no ' + miss.join(', ') + ' column'); return false; } return true; };
     const fac = (t, kind, fld, what) => { const u = t.units[col(t.fields, fld)], k = unitOf(kind, u); if (k == null) errs.push(t.table + ': ' + fld + ' in "' + (u == null ? '' : u) + '" is not a unit this page reads (' + what + ')'); return k; };
     const cell = (t, row, fld, v) => { const x = numOf(v); if (!Number.isFinite(x) && bad.length < 50) bad.push(t.table + ', row ' + row + ': ' + fld + ' "' + (v == null ? '' : v) + '"'); return x; };
     const res = await readTables(bytes, t => {
       const f = t.fields; let row = 3;
       if (t.table === 'Program Control') { const iV = col(f, 'Version'), iN = col(f, 'ProgramName'); return r => { S.version = (r[iN] || 'CSiBridge') + ' ' + (r[iV] || ''); }; }
-      if (t.table === 'Element Forces - Frames') { if (!need(t, ['Frame', 'OutputCase', 'P'])) return null; const iF = col(f, 'Frame'), iC = col(f, 'OutputCase'), iP = col(f, 'P'), k = fac(t, 'F', 'P', 'kip, kN, lb or N'); if (k == null) return null;
-        return r => { row++; const key = String(r[iF]); if (!fr.has(key)) return; const v = cell(t, row, 'P', r[iP]); if (!Number.isFinite(v)) return; S.cases.add(r[iC]); put(S.frames, key, r[iC], v * k); }; }
+      if (t.table === 'Element Forces - Frames') { if (!need(t, ['Frame', 'OutputCase', 'P'])) return null; const iF = col(f, 'Frame'), iC = col(f, 'OutputCase'), iP = col(f, 'P'), iS = col(f, 'Station'), k = fac(t, 'F', 'P', 'kip, kN, lb or N'); if (k == null) return null;
+        return r => { row++; const key = String(r[iF]); if (!fr.has(key)) return; const v = cell(t, row, 'P', r[iP]); if (!Number.isFinite(v)) return; S.cases.add(r[iC]);
+          if (iS >= 0) { const sk = key + '|' + r[iC], at = String(r[iS]); if (!st0.has(sk)) st0.set(sk, at); else if (st0.get(sk) !== at) return; } // first station only
+          else if (S.frames.has(key) && r[iC] in S.frames.get(key)) return; // no station column: rows repeat by station, first kept
+          put(S.frames, key, r[iC], v * k, 'frames'); }; }
       if (t.table === 'Joint Reactions') { if (!need(t, ['Joint', 'OutputCase', 'F3'])) return null; const iJ = col(f, 'Joint'), iC = col(f, 'OutputCase'), i3 = col(f, 'F3'), k = fac(t, 'F', 'F3', 'kip, kN, lb or N'); if (k == null) return null;
-        return r => { row++; const v = cell(t, row, 'F3', r[i3]); if (!Number.isFinite(v)) return; S.cases.add(r[iC]); put(S.reac, String(r[iJ]), r[iC], v * k); }; }
+        return r => { row++; const v = cell(t, row, 'F3', r[i3]); if (!Number.isFinite(v)) return; S.cases.add(r[iC]); put(S.reac, String(r[iJ]), r[iC], v * k, 'reac'); }; }
       if (t.table === 'Joint Displacements') { if (!need(t, ['Joint', 'OutputCase', 'U3'])) return null; const iJ = col(f, 'Joint'), iC = col(f, 'OutputCase'), i3 = col(f, 'U3'), k = fac(t, 'L', 'U3', 'ft, in., m, cm or mm'); if (k == null) return null;
-        return r => { row++; const key = String(r[iJ]); if (!dj.has(key)) return; const v = cell(t, row, 'U3', r[i3]); if (!Number.isFinite(v)) return; S.cases.add(r[iC]); put(S.disp, key, r[iC], v * k); }; }
+        return r => { row++; const key = String(r[iJ]); if (!dj.has(key)) return; const v = cell(t, row, 'U3', r[i3]); if (!Number.isFinite(v)) return; S.cases.add(r[iC]); put(S.disp, key, r[iC], v * k, 'disp'); }; }
       if (t.table === 'Element Forces - Area Shells') { if (!need(t, ['Area', 'Joint', 'OutputCase', 'F11', 'F22', 'F12'])) return null;
         const iA = col(f, 'Area'), iJ = col(f, 'Joint'), iC = col(f, 'OutputCase'), ix = ['F11', 'F22', 'F12'].map(n => col(f, n)), ks = ['F11', 'F22', 'F12'].map(n => fac(t, 'FL', n, 'kip/ft, kip/in., kN/m or lb/ft')); if (ks.some(k => k == null)) return null;
-        return r => { row++; const key = String(r[iA]); if (!areas.has(key)) return; const v = ix.map((i, j) => cell(t, row, ['F11', 'F22', 'F12'][j], r[i])); if (!v.every(Number.isFinite)) return; S.cases.add(r[iC]); put(S.shells, key + '|' + r[iJ], r[iC], v.map((x, j) => x * ks[j])); }; }
+        return r => { row++; const key = String(r[iA]); if (!areas.has(key)) return; const v = ix.map((i, j) => cell(t, row, ['F11', 'F22', 'F12'][j], r[i])); if (!v.every(Number.isFinite)) return; S.cases.add(r[iC]); put(S.shells, key + '|' + r[iJ], r[iC], v.map((x, j) => x * ks[j]), 'shells'); }; }
       return null;
     }, onProgress);
     if (errs.length || bad.length) throw new Error([...errs, ...(bad.length ? ['cells that are not numbers: ' + bad.slice(0, 3).join('; ') + (bad.length > 3 ? ' and more' : '')] : [])].join('. '));
+    dups.forEach(c => { if (D.conflicts.length < 200) D.conflicts.push(c); D.conflictCases.add(c.case); });
     // merge: values already read from another workbook stay; a different value is a conflict
     const same = (a, b) => (Array.isArray(a) ? a.every((x, i) => same(x, b[i])) : Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(a), Math.abs(b)));
     ['frames', 'reac', 'disp', 'shells'].forEach(kind => S[kind].forEach((o, key) => { let d = D[kind].get(key); if (!d) { d = Object.create(null); D[kind].set(key, d); }

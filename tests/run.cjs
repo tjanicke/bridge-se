@@ -563,6 +563,7 @@ guard('Steel 2D Grillage live load', () => {
   // G1 band 7%: the truck wheel stays 2 ft from the 37.5 ft roadway's curb (3.6.1.3.1); before December 2026 the grid let it
   // reach 1.5 ft (3115 k-ft). 3043 with the wheel at 2 ft; E4's 3D model gives 3249
   near('E4 G1 LL+I positive moment, span 1 point 4, kip-ft', M('G1', 4).max, 3249, 0.07 * 3249, 'E4 Table 5: 3249');
+  near('E4 G1 LL+I positive moment, regression on this model (wheels 2 ft from the curb), kip-ft', M('G1', 4).max, 3042.82, 0.005 * 3042.82, 'December 2026 value');
   near('E4 G2 LL+I positive moment, span 2 point 5, kip-ft', M('G2', 15).max, 2668, 0.04 * 2668, 'E4 Table 6: 2668');
   near('E4 G4 fatigue positive moment, span 1 point 4, kip-ft', M('G4', 4).fatMax, 1611, 0.04 * 1611, 'E4 Table 8: 1611');
   near('E4 G3 fatigue negative moment, pier 1, kip-ft', M('G3', 10).fatMin, -732, 0.06 * 732, 'E4 Table 7: -732');
@@ -680,8 +681,8 @@ guard('Audit batch 1: concrete line girder', () => {
   near('flexure near the end: φMn, k-ft', p.Mr, 8367.54, 0.5, 'audit reproduction');
   const un = P.run({ ...m, spans: [80, 159.125] }), eq = P.run({ ...m, spans: [80, 80] });
   near('unequal spans: the 80 ft beam keeps its own losses (prestress force at 40 ft, kip)', un.pois.find(q => q.x === 40).Fs, eq.pois.find(q => q.x === 40).Fs, 1e-6, 'same beam in an 80-80 bridge');
-  is('unequal spans: the beams get their own losses and a note says so', un.losses.byBeam.length === 2 && un.losses.byBeam[0].fpe < un.losses.byBeam[1].fpe && un.warn.some(w => /different lengths/.test(w)), true);
-  is('equal spans: no note', eq.warn.some(w => /different lengths/.test(w)), false);
+  is('unequal spans: the beams get their own losses and a note says so', un.losses.byBeam.length === 2 && un.losses.byBeam[0].fpe < un.losses.byBeam[1].fpe && un.warn.some(w => /differ between beams/.test(w)), true);
+  is('equal spans: no note', eq.warn.some(w => /differ between beams/.test(w)), false);
 });
 
 // ---------- Audit batch 2 (December 2026) ----------
@@ -739,6 +740,35 @@ guard('Audit batch 2: steel', () => {
   is('MDX file: cover plates left out are named', sc.MDXWrite.write(cp, cr, {}).notes.some(t => /Cover plates are not written \(22\.5–67\.5 ft\)/.test(t)), true);
 });
 
+
+guard('Audit back-check (December 2026)', () => {
+  const G = load('steel-2d-grillage').G2D, opt = { IM: 0.33, spacings: [14], defl: true };
+  const flat = W => { const nt = Math.floor(W) + 1; return G.llPlace(Array.from({ length: 51 }, () => Array(nt).fill(1)), 2, nt, Object.assign({ W }, opt))[1]; };
+  for (const W of [20.25, 20.5, 22.25, 23.75]) {
+    const r = flat(W);
+    near('lanes: a ' + W + ' ft roadway carries two half-width lanes, 2 x (72 x 1.33 + 64)', r.v, 2 * (72 * 1.33 + 64), 1e-6, 'back-check 08-1');
+    is('lanes: and its deflection is a number', Number.isFinite(r.defl) && r.defl > 0, true);
+  }
+  near('fatigue: a 9 ft roadway takes the fatigue truck centred, 72 x 1.15', flat(9).fat, 72 * 1.15, 1e-6, 'back-check 08-2');
+  let err = ''; try { flat(5); } catch (e) { err = e.message; }
+  is('a 5 ft roadway is refused for highway loading (narrower than the wheel gauge)', /narrower than a truck’s 6 ft wheel gauge/.test(err), true);
+  const F = G.build({ mode: 'concentric', concentric: { R: 450, turn: 'L', nG: 3, spacing: 9, spans: [90], skews: [0, 0], ext: 0, crossframes: { spacing: 18 } } }), R = G.analyze(F, {});
+  const d22 = G.deflectionChecks(R, G.liveLoad(R, { curbs: { L: 1.5, R: 1.5 } }), 800);
+  is('curved 22 ft roadway: every girder has a deflection (not zero)', d22.length > 0 && d22.every(q => q.defl > 0), true);
+  const L9 = G.liveLoad(R, { curbs: { L: 8, R: 8 } });
+  is('curved 9 ft roadway: the fatigue truck is placed', L9.out.some(q => Math.abs(q.fatMax || 0) > 1), true);
+  // Steel Line Girder studs: whole rows counted; a plate end inside a region gets its own force check
+  const sc = load('steel-line-girder'), S = sc.LGCheck, m = structuredClone(sc.LG_EXAMPLES.nsba2);
+  m.sections.length = 1; m.pour.on = false; m.loads = { dc1: 1, dc2: 0.25, dw: 0.125, selfWeight: false, misc: 0, steelAdd: 0 };
+  m.spans = [90]; m.bracing.locs = '0 15 30 45 60 75 90'; Object.assign(m.df, { roadway: 40, overrideM: 1, overrideV: 1, S: 11, Ng: 4, de: 2, skew: 0 }); m.deck.beff = 132; m.fatigue.adtt = 0;
+  Object.assign(m.sections[0], { cpbB: 12, cpbT: 0.75 }); m.sections.push(Object.assign({}, m.sections[0], { id: 'plain', cpbB: 0, cpbT: 0 }));
+  m.ranges = [{ from: 0, to: 22.5, sec: 'plain' }, { from: 22.5, to: 67.5, sec: 'S1' }, { from: 67.5, to: 90, sec: 'plain' }];
+  const st = sc.LGElev.studs(m, S.run(structuredClone(m)), {});
+  is('studs: provided counts are whole rows times studs per row', st.regions.every(r => r.nProv % st.n === 0), true);
+  const sub = st.regions.filter(r => r.at === 22.5 || r.at === 67.5);
+  near('studs: from the plate end to the support, the plain section force / Qr', sub.length === 2 ? sub[0].nReq : 0, 50 * (16 * 1.25 + 42 * 0.5 + 14 * 0.75) / st.Qr, 1e-6, 'back-check S03');
+  is('studs: and those are met', sub.every(r => r.ok), true);
+});
 (async () => {
   // the .xlsx writer (stored, as Node's VM here has no CompressionStream): a zip the platform's own reader opens
   if (globalThis.__csi) await (async () => { try {
@@ -851,6 +881,24 @@ guard('Audit batch 2: steel', () => {
     let msg = ''; try { await C.readTables(cut, () => () => {}); } catch (e) { msg = e.message; }
     is('workbook: a sheet that ends part way through a row is refused', /ends part way through a row/.test(msg), true);
   } catch (err) { is('Audit batch 4: file readers', err.message, 'no error'); } })();
+  // back-check (December 2026): equal-length beams keep their own refined LFD losses; reverse shear without Vp
+  await (async () => { try {
+    const P = load('concrete-line-girder').PPCHECK, m = clgEngineModel(fixture('clg-dg34.json'));
+    m.code = 'lfd'; m.continuous = true; m.spans = [80, 100, 100, 160]; m.lfd = Object.assign({}, m.lfd, { losses: 'refined' });
+    const r = P.run(m), b = r.losses.byBeam, at = x => r.pois.find(q => Math.abs(q.x - x) < 1e-6).Fs;
+    is('refined LFD: the two 99 ft beams have different losses', Math.abs(b[1].fpe - b[2].fpe) > 0.5, true);
+    near('refined LFD: prestress force in the second 99 ft beam uses its own f_pe, kip', at(230), 1572.432, 0.01, 'back-check 08-3: was 1582.506');
+    near('refined LFD: the first keeps its own, kip', at(130), 1582.506, 0.01);
+    const L = P.run(clgEngineModel(fixture('clg-dg34.json'))), rows = L.rating.rows.filter(q => / shear$/.test(q.lim));
+    const pair = [...new Set(rows.map(q => q.x))].map(x => rows.filter(q => q.x === x)).find(g => g.length === 2);
+    is('shear rating: the reverse direction has the smaller resistance (Vp works against it)', !!pair && pair[1].cap < pair[0].cap, true);
+    // Companion: a repeated result inside one workbook with a different value holds the case out
+    const G = load('steel-2d-grillage').G2D, C = load('csi-companion').CSC, k = 'DC1_STEEL';
+    const map = { frames: [{ name: 'F' }], bearings: [{ joint: 'J' }, { joint: 'J2' }], models: [{ which: 'steel', el: {}, cuts: [], cases: [k] }], grid: { [k]: { frames: { F: 10 }, reac: { J: 5, J2: 5 }, M: {}, w: {} } } };
+    const T = (name, f, u, rows) => ({ name: name.slice(0, 20), rows: [['TABLE:  ' + name], f, u, ...rows] });
+    const D = C.newData(); await C.addWorkbook(D, map, await G.xlsxSheets([T('Joint Reactions', ['Joint', 'OutputCase', 'F3'], ['Text', 'Text', 'Kip'], [['J', k, 100], ['J', k, 200], ['J2', k, 5]])]), 'in.xlsx');
+    is('companion: a repeated reaction with a different value in one workbook is a conflict', C.compare(map, D).cases[0].conflict, true);
+  } catch (err) { is('Audit back-check: concrete and Companion', err.message, 'no error'); } })();
   console.log('\n' + pass + ' passed, ' + fail + ' failed');
   process.exit(fail ? 1 : 0);
 })();

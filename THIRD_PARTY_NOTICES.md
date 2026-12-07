@@ -24,8 +24,31 @@ Adobe's notice for the Core 14 AFM files:
 Modification note, as that notice asks: Bridge SE keeps only the character widths (and the Symbol code map) from the AFM
 files, reformatted as JavaScript arrays; all other AFM content is omitted.
 
-ReportLab is distributed under a BSD-style license, copyright ReportLab Inc.:
-<https://www.reportlab.com/opensource/> and <https://docs.reportlab.com/developerfaqs/>.
+Basis: Bridge SE keeps measured character widths, which are facts about the fonts, not the AFM files themselves; the Adobe
+notice is kept here because the widths come from those files. The arrays were read from ReportLab's copy of them, which
+ReportLab distributes under its BSD-style license:
+
+> Copyright ReportLab Inc. All rights reserved.
+>
+> Redistribution and use in source and binary forms, with or without modification, are permitted provided that the
+> following conditions are met:
+>
+> - Redistributions of source code must retain the above copyright notice, this list of conditions and the following
+>   disclaimer.
+> - Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following
+>   disclaimer in the documentation and/or other materials provided with the distribution.
+> - Neither the name of the company nor the names of its contributors may be used to endorse or promote products derived
+>   from this software without specific prior written permission.
+>
+> THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES,
+> INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+> DISCLAIMED. IN NO EVENT SHALL THE OFFICERS OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+> EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF
+> USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT,
+> STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN
+> IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+Source: <https://docs.reportlab.com/developerfaqs/>. Each module's PDF writer points to this file.
 
 ## AISC Shapes Database v16.0 (Steel 2D Grillage)
 
@@ -33,7 +56,8 @@ ReportLab is distributed under a BSD-style license, copyright ReportLab Inc.:
 from the AISC Shapes Database v16.0, published free by the American Institute of Steel Construction:
 <https://www.aisc.org/publications/steel-construction-manual-resources/16th-ed-steel-construction-manual/aisc-shapes-database-v16.0/>.
 The values are used as published and attributed to AISC. They are not part of the AGPL grant for Bridge SE's own code.
-AISC's page states no redistribution terms; the terms for redistributing this subset have not been recorded.
+AISC's page states no redistribution terms, and no written permission for redistributing this subset is on record. Until
+it is, treat the subset as AISC's data used with attribution, not as covered by this repository's license.
 
 ## Fonts
 
