@@ -3548,7 +3548,7 @@ a{color:var(--accent)}
     // strength regions (6.10.10.4): per span, from each support to the point of largest positive LL+IM moment
     const fc = +model.deck.fc || 4, nMod = +model.deck.n || 8, Ec = 29000 / nMod, Qn = Math.min(0.5 * Asc * Math.sqrt(fc * Ec), Asc * opt.Fu), Qr = 0.85 * Qn;
     const beff = +model.deck.beff || 0, ts = +model.deck.ts || 0, sup = res.supX, L = sup[sup.length - 1], last = sup.length - 1;
-    const steelP = P => { const g = P.P.g, F = P.P.F; return F.w * g.D * g.tw + F.t * g.bt * g.tt + F.b * g.bb * g.tb; };
+    const steelP = P => { const g = P.P.g, F = P.P.F; return F.w * g.D * g.tw + F.t * g.At + F.b * g.Ab; }; // flanges with any cover plates (6.10.10.4.2)
     Object.assign(out, { Qn, Qr, Ec });
     for (let i = 0; i < sup.length - 1; i++) {
       const inSpan = res.pois.filter(p => p.x >= sup[i] - 1e-6 && p.x <= sup[i + 1] + 1e-6);
@@ -4955,7 +4955,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     // plates: web, top and bottom flange runs (the last length of each list is the remainder, so it is left off)
     const Fy = +m.Fy || 50;
     if (plate) {
-      const W = runs(ranges, g => [g.s.D, g.s.tw].join('|')), T = runs(ranges, g => [g.s.bt, g.s.tt].join('|')), B = runs(ranges, g => [g.s.bb, g.s.tb].join('|'));
+      const W = runs(ranges, g => [g.s.D, g.s.tw, +(g.s.Fyw || Fy)].join('|')), T = runs(ranges, g => [g.s.bt, g.s.tt].join('|')), B = runs(ranges, g => [g.s.bb, g.s.tb].join('|'));
       const lens = R => R.slice(0, -1).map(q => r(q.to - q.from)), lensOr = R => (R.length > 1 ? lens(R) : [r(L)]);
       D.push(['SPL', lensOr(W)], ['SPLWD', W.map(q => r(q.g.s.D))], ['SPLWT', W.map(q => r(q.g.s.tw))]);
       D.push(['TSPL', lensOr(T)], ['SPLTFW', T.map(q => r(q.g.s.bt))], ['SPLTFT', T.map(q => r(q.g.s.tt))]);
@@ -5003,7 +5003,11 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
       } else notes.push(`The app's distribution factors vary along the girder (moment ${mn('DFm').toFixed(3)} to ${mx('DFm').toFixed(3)}, shear ${mn('DFv').toFixed(3)} to ${mx('DFv').toFixed(3)}); the file takes one value, so they are left for the program to compute. Compare its factors with these.`);
     } else notes.push('Run the check first to write the app\'s distribution factors; without them the program computes its own.');
     D.push(['GDSPC', [r(+df.S || 8, 4)]], ['NB', [int(df.Ng || dfl.Ng || 4)]]);
-    if (+df.roadway > 0) D.push(['ROADWIDTH', [r(+df.roadway)]], ['LANEW', [r(12)]], ['NL', [int(Math.max(1, Math.floor(+df.roadway / 12)))]]);
+    if (+df.roadway > 0) { // design lanes as in the analysis (3.6.1.1.1): 20 to 24 ft, two lanes each half the roadway
+      const rw = +df.roadway, half = rw >= 20 - 1e-9 && rw <= 24 + 1e-9, nl = half ? 2 : Math.max(1, Math.floor(rw / 12 + 1e-9)), lw = half ? rw / 2 : 12;
+      D.push(['ROADWIDTH', [r(rw)]], ['LANEW', [r(lw)]], ['NL', [int(nl)]]);
+      if (half) notes.push('Roadway ' + r(rw) + ' ft: two design lanes, each half the roadway (' + r(lw) + ' ft, LRFD 3.6.1.1.1). Check that the program takes a lane width under 12 ft.');
+    }
     else D.push(['NL', [int(+dfl.NL > 0 ? dfl.NL : 2)]]);
     if (ext && +df.de) D.push(['GDREXT', [r(+df.de, 3)]]);
     // SKEW: framing angle at each support, from the girder axis (90 square), for the program's own skew corrections to

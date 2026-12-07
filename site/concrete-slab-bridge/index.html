@@ -590,7 +590,10 @@ a{color:var(--accent)}
     const par = Object.assign({ n: 2, w: 0.45, base: 19 }, m.parapet || {});
     num(par.n, 'Number of parapets', { min: 0, max: 2 }); num(par.w, 'Parapet weight', { min: 0 }); num(par.base, 'Parapet base width', { min: 0 });
     if (!Number.isInteger(+par.n)) throw new Error('Number of parapets must be 0, 1 or 2.');
-    const road = m.roadway == null || m.roadway === '' ? W - 2 * (+par.base) / 12 : num(m.roadway, 'Clear roadway', { pos: true, max: W });
+    const road = m.roadway == null || m.roadway === '' ? W - (+par.n) * (+par.base) / 12 : num(m.roadway, 'Clear roadway', { pos: true, max: W }); // one base per parapet
+    // edge strip obstruction (4.6.2.1.4b): the parapet base where there is a parapet; with one parapet the bare edge governs
+    // the live load (no obstruction, so the wider share), with none both edges are bare
+    const bEdge = +par.n >= 2 ? +par.base : 0;
     if (!(road > 0)) throw new Error('Clear roadway must be greater than zero.');
     const skew = num(opt(m.skew, 0), 'Skew', { min: 0, max: 60 });
     const fc = num(m.fc, "f'c", { min: 2.4, max: 15 }), fy = num(opt(m.fy, 60), 'fy', { min: 40, max: 100 });
@@ -636,8 +639,8 @@ a{color:var(--accent)}
     const strip = L => {
       const L1 = Lmod(L), Em = Math.min(84 + 1.44 * Math.sqrt(L1 * Math.min(W, 60)), 12 * W / NL), Es1 = 10 + 5 * Math.sqrt(L1 * Math.min(W, 30));
       const gM = r / Em * 12, gS = r / Es1 * 12, g = NL > 1 ? Math.max(gM, gS) : gS;
-      const Eedge = Math.min(par.base + 12 + Es1 / 4, Es1 / 2, 72);
-      const frac = Math.max(0, (Eedge - par.base) / 120);
+      const Eedge = Math.min(bEdge + 12 + Es1 / 4, Es1 / 2, 72);
+      const frac = Math.max(0, (Eedge - bEdge) / 120);
       return { L1, Em, Es1, gM, gS, g, gF: gS / 1.2, Eedge, frac };
     };
     const IM = 0.33, IMf = 0.15;
@@ -1845,7 +1848,7 @@ function renderMethod() {
   $('#methodNotes').innerHTML = [
     '<b>Analysis.</b> Continuous slab of constant stiffness (or simple spans), influence lines by Müller-Breslau; HL-93 design truck (14–30 ft rear axle) or tandem with IM 33% plus lane load, axles that relieve the effect neglected; 90% of two trucks plus lane for negative moment between the points of contraflexure. Fatigue truck with 30 ft rear axle spacing and IM 15%.',
     '<b>Live load distribution.</b> Equivalent strips (4.6.2.3): E = 84 + 1.44√(L₁W₁) ≤ 12W/N<sub>L</sub> for multiple lanes, 10 + 5√(L₁W₁) for one lane; skew factor r = 1.05 − 0.25 tan θ ≤ 1.0; multiple presence is embedded; fatigue uses the single-lane strip divided by 1.2. At negative moment points the strip uses the average of the adjacent spans.',
-    '<b>Edge beam (4.6.2.1.4b, DG 3.2.11).</b> Width = parapet base + 12 in. + ¼ single-lane strip ≤ ½ strip or 72 in.; live load = 0.5(1 + IM) × vehicle + lane × (width − parapet base)/120 in. over the edge beam width. Dead load per foot as for the interior strip (parapets spread across the width, DG 3.2.11).',
+    '<b>Edge beam (4.6.2.1.4b, DG 3.2.11).</b> Width = parapet base + 12 in. + ¼ single-lane strip ≤ ½ strip or 72 in., with no parapet base on an edge without a parapet (with one parapet the bare edge governs); the automatic roadway takes off only the parapets entered; live load = 0.5(1 + IM) × vehicle + lane × (width − parapet base)/120 in. over the edge beam width. Dead load per foot as for the interior strip (parapets spread across the width, DG 3.2.11).',
     '<b>Flexure (5.6.3.2).</b> Rectangular stress block, with strain compatibility where the bars do not yield, and φ from ε<sub>t</sub> between the grade\'s limits ε<sub>cl</sub> and ε<sub>tl</sub> (5.5.4.2; 0.0020 and 0.0050 for 60 ksi, up to 0.0040 and 0.0080 for 100 ksi, Table C5.6.2.1-1). Minimum reinforcement: φM<sub>n</sub> ≥ min(M<sub>cr</sub>, 1.33M<sub>u</sub>), M<sub>cr</sub> = γ<sub>3</sub>γ<sub>1</sub>f<sub>r</sub>S with γ<sub>1</sub> = 1.6.',
     '<b>Service (5.6.7) and fatigue (5.5.3).</b> Cracked transformed section with n = E<sub>s</sub>/E<sub>c</sub>, E<sub>c</sub> by Eq. 5.4.2.4-1; f<sub>ss</sub> = M<sub>s</sub>/(A<sub>s</sub>jd<sub>s</sub>) ≤ 0.6f<sub>y</sub>; s ≤ 700γ<sub>e</sub>/(β<sub>s</sub>f<sub>ss</sub>) − 2d<sub>c</sub>. Fatigue I: 1.75 × fatigue truck range ≤ 26 − 22f<sub>min</sub>/f<sub>y</sub>, f<sub>min</sub> from permanent load plus the Fatigue I minimum, interior strip.',
     '<b>Edge beam shear (5.7.3).</b> General procedure with ε<sub>s</sub> = (|M<sub>u</sub>|/d<sub>v</sub> + V<sub>u</sub>)/(E<sub>s</sub>A<sub>s</sub>), |M<sub>u</sub>| ≥ V<sub>u</sub>d<sub>v</sub>; β by Eq. 5.7.3.4.2-1 where A<sub>v</sub> ≥ A<sub>v,min</sub>, otherwise Eq. 5.7.3.4.2-2 with s<sub>xe</sub>. Checked from the critical section d<sub>v</sub> from the support face toward midspan. Longitudinal reinforcement by 5.7.3.5.',

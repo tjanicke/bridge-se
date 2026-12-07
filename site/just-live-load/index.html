@@ -256,6 +256,11 @@ const ConsysEngine = (() => {
   const EPS = 1e-6;
 
   const num = (v, d) => { const n = parseFloat(v); return Number.isFinite(n) ? n : d; };
+  // a list of numbers separated by spaces, commas or semicolons; any entry that is not a plain number is reported
+  // (with its position), never dropped. A blank list is empty
+  const parseNumList = v => { const toks = String(v ?? '').trim().split(/[,;\s]+/).filter(t => t !== ''), vals = [], bad = [];
+    toks.forEach((t, i) => { const n = Number(t); if (/^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(t) && Number.isFinite(n)) vals.push(n); else bad.push({ pos: i + 1, tok: t }); });
+    return { vals, bad }; };
   const fmt = v => (Math.round(v * 1000) / 1000).toString();
 
   /* ---------------- Model / mesh / stiffness ---------------- */
@@ -785,10 +790,13 @@ const ConsysEngine = (() => {
 
     /* ---- Permits ---- */
     (o.permits || []).filter(p => p.on).forEach((p, pi) => {
-      const wts = String(p.weights).split(/[,;\s]+/).map(Number).filter(Number.isFinite);
-      const sps = String(p.spacings).split(/[,;\s]+/).map(Number).filter(Number.isFinite);
+      const W = parseNumList(p.weights), Sp = parseNumList(p.spacings), wts = W.vals, sps = Sp.vals, nm = p.name || pi + 1;
+      if (W.bad.length || Sp.bad.length) { // an entry that is not a number is never dropped silently
+        const bad = [...W.bad.map(b => `axle weight ${b.pos} ("${b.tok}")`), ...Sp.bad.map(b => `spacing ${b.pos} ("${b.tok}")`)];
+        out.warnings.push(`Permit "${nm}" skipped: ${bad.join(', ')} ${bad.length > 1 ? 'are not numbers' : 'is not a number'}. Enter numbers only (kip, ft).`); return;
+      }
       if (!wts.length || sps.length !== wts.length - 1 || wts.some(v => v < 0) || sps.some(v => v < 0)) {
-        out.warnings.push(`Permit "${p.name || pi + 1}" skipped: needs N axle weights and N-1 spacings.`); return;
+        out.warnings.push(`Permit "${nm}" skipped: needs N axle weights and N-1 spacings.`); return;
       }
       const sc = num(p.scale, 1), lw = num(p.lane, 0), dfM = num(p.dfM, 1), dfV = num(p.dfV, 1);
       const P = runVehicle(m, { weights: wts.map(v => v * sc), spacings: sps, varIndex: -1 }, { step, neglect: neglectPermit });
@@ -812,7 +820,7 @@ const ConsysEngine = (() => {
     return out;
   }
 
-  return { buildModel, reactions, influenceData, runVehicle, analyze, lfdI };
+  return { buildModel, reactions, influenceData, runVehicle, analyze, lfdI, parseNumList };
 })();
 if (typeof module !== 'undefined') module.exports = ConsysEngine;
 
@@ -986,8 +994,10 @@ function renderInputs() {
   <fieldset class="noprint"><div class="tools" style="margin:0"><button class="btn sm ghost" data-act="reset">Reset to example</button><button class="btn sm ghost" data-act="clear">New blank model</button></div></fieldset>`;
 }
 function permitSummary(p) {
-  const w = String(p.weights).split(/[,;\s]+/).map(Number).filter(Number.isFinite);
-  const s = String(p.spacings).split(/[,;\s]+/).map(Number).filter(Number.isFinite);
+  const parseNumList = ConsysEngine.parseNumList;
+  const W = parseNumList(p.weights), Sp = parseNumList(p.spacings), w = W.vals, s = Sp.vals;
+  const bad = [...W.bad.map(b => `axle weight ${b.pos} ("${esc(b.tok)}")`), ...Sp.bad.map(b => `spacing ${b.pos} ("${esc(b.tok)}")`)];
+  if (bad.length) return `<span style="color:var(--bad)">Not a number: ${bad.join(', ')}. Enter numbers only (kip, ft).</span>`;
   if (!w.length) return 'Enter axle weights.';
   if (s.length !== w.length - 1) return `<span style="color:var(--bad)">${w.length} axles need ${w.length - 1} spacings (have ${s.length}).</span>`;
   const sc = parseFloat(p.scale) || 1;
@@ -1146,7 +1156,7 @@ function notesItems() {
       <li><b>Illinois Tollway IL-120</b> (Structure Design Manual 5.11, when chosen under HL-93): the IL-120 design truck (12, 24, 24, 20, 20, 20 k at 10, 4, 22, 4, 4 ft) replaces the design truck as an added case: IL-120 + lane with IM, and 90% of two IL-120 trucks (≥ 50 ft apart) plus 90% lane where the dual truck applies. The HL-93 truck and tandem still apply and the governing effect is reported. Not used for fatigue.</li>
       <li><b>HS loading</b> (Standard Spec 3.7, 3.11): reported as separate envelopes. <b>Truck</b> is the HS truck with 14–30 ft variable rear spacing (and Alternate Military Loading if checked). <b>Lane</b> is the uniform load on the matching-sign portions of the influence line plus the concentrated load (moment value for moments, shear value for shears and reactions) at the peak ordinate; for negative moment on continuous spans a second concentrated load is placed in another span. <b>Governing</b> is the larger of the two at each point. Impact I = 50/(L + 125) ≤ 30% applies to both. L = span for +M, average of the span and its nearer neighbor for −M, distance to the far end of the span for shear, and average of adjacent spans for interior reactions.</li>
       <li><b>AASHTO routine commercial load effects</b> (MBE 6A.4.4.2.1a, Appendix D6A): envelope of the Type 3, Type 3S2 and Type 3-3 trucks with IM, and the lane-type model. For negative moment and interior reactions on continuous spans the lane-type model is 0.75 × two Type 3-3 trucks in the same direction with 30 ft clear between them, plus 0.2 klf on adverse portions; for spans over 200 ft it is 0.75 × one Type 3-3 plus 0.2 klf for all effects. IM applies to the trucks, not the lane. The ADTT &lt; 500 option omits the lane and uses 1.0 in place of 0.75. Negative moment is checked at every analysis point. Load effects only, not a complete legal-load rating: no rating factors are computed, and specialized hauling vehicles (SU4–SU7), emergency vehicles and state legal loads, which may also be required for rating, are not included.</li>
-      <li><b>Permits</b> run as entered (all axles included unless you turn on the neglect option), with a fixed impact or the LFD formula, plus an optional lane load on adverse portions without impact, applied to all effects or to negative moment only.</li>
+      <li><b>Permits</b> run as entered (all axles included unless you turn on the neglect option; axle weights in kip and spacings in ft must be plain numbers, and a permit with any other entry is skipped with a warning), with a fixed impact or the LFD formula, plus an optional lane load on adverse portions without impact, applied to all effects or to negative moment only.</li>
       <li><b>Distribution factors</b> are simple scaling factors on the per-lane results; the default of 1.0 gives per-lane values. No multiple presence, number of lanes, girder-spacing formula or other distribution calculation is applied. The HS factors are per-lane multipliers, not per wheel line. The fatigue truck uses the HL-93 factors. ${perLane ? 'All values here are per lane.' : 'Moment factors are applied to moments, shear factors to shears and reactions.'}</li>
       <li>Reactions are upward-positive (bearing load).</li>
       <li>Check results against an independent method before using them for design or rating.</li>`;

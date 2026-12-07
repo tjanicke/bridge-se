@@ -560,7 +560,9 @@ guard('Steel 2D Grillage live load', () => {
   is('E4 live load: roadway and design lanes', L.W.toFixed(1) + ' ft, ' + L.NL, '37.5 ft, 3');
   const M = (g, i) => L.out.filter(r => r.kind === 'M' && r.g === g)[i];
   near('E4 G4 LL+I positive moment, span 1 point 4, kip-ft', M('G4', 4).max, 5134, 0.04 * 5134, 'E4 Table 8: 5134');
-  near('E4 G1 LL+I positive moment, span 1 point 4, kip-ft', M('G1', 4).max, 3249, 0.06 * 3249, 'E4 Table 5: 3249');
+  // G1 band 7%: the truck wheel stays 2 ft from the 37.5 ft roadway's curb (3.6.1.3.1); before December 2026 the grid let it
+  // reach 1.5 ft (3115 k-ft). 3043 with the wheel at 2 ft; E4's 3D model gives 3249
+  near('E4 G1 LL+I positive moment, span 1 point 4, kip-ft', M('G1', 4).max, 3249, 0.07 * 3249, 'E4 Table 5: 3249');
   near('E4 G2 LL+I positive moment, span 2 point 5, kip-ft', M('G2', 15).max, 2668, 0.04 * 2668, 'E4 Table 6: 2668');
   near('E4 G4 fatigue positive moment, span 1 point 4, kip-ft', M('G4', 4).fatMax, 1611, 0.04 * 1611, 'E4 Table 8: 1611');
   near('E4 G3 fatigue negative moment, pier 1, kip-ft', M('G3', 10).fatMin, -732, 0.06 * 732, 'E4 Table 7: -732');
@@ -584,6 +586,102 @@ guard('Steel 2D Grillage live load', () => {
   near('checks: E4 G4-1 Fatigue I connection plate ratio', fat.ratio, 0.990, 0.07, 'E4 8.1: 1.75(5.86 + 0.93)/12.0 = 0.990');
   const neg = top(c => c.lim === 'Strength I' && /^Negative moment, bottom flange/.test(c.what) && Math.abs(c.x - S1) < 0.6);
   near('checks: E4 G4-2 Strength I bottom flange ratio at the pier', neg.ratio, 0.92, 0.12, 'E4 8.2: 0.92 to 0.95');
+});
+
+// ---------- Audit batch 1 (December 2026): the cases the independent audit found unconservative ----------
+guard('Audit batch 1: grillage lanes and axles', () => {
+  const G = load('steel-2d-grillage').G2D, opt = { IM: 0.33, spacings: [14, 18, 22, 26, 30], defl: true };
+  const flat = w => G.llPlace(Array.from({ length: 51 }, () => Array(w + 1).fill(1)), 2, w + 1, opt)[1];
+  const w10 = flat(10), w22 = flat(22), w35 = flat(35), w36 = flat(36);
+  is('lanes: 10 ft roadway carries one lane (3.6.1.1.1)', w10.NL, 1);
+  is('lanes: 10 ft roadway is loaded', w10.v > 0, true);
+  const w9 = flat(9); is('lanes: 9 ft roadway is loaded with the truck centred', w9.NL === 1 && w9.v > 0 && w9.narrow === true, true);
+  is('lanes: 22 ft roadway carries two lanes, each half the roadway (3.6.1.1.1)', w22.NL, 2);
+  near('lanes: 22 ft roadway lane width, ft', G.llLanes(23, 22).wl, 11, 1e-9);
+  near('lanes: two 11 ft lanes on a flat surface carry what two 12 ft lanes do', w22.v, w35.v, 1e-9, '35 ft roadway: ' + w35.v.toFixed(2));
+  is('lanes: 36 ft roadway carries three lanes', w36.NL, 3);
+  const edge = Array.from({ length: 51 }, () => Array.from({ length: 13 }, (_, j) => j === 11 ? 1 : 0));
+  near('lanes: no wheel within 2 ft of the lane edge (3.6.1.3.1)', G.llPlace(edge, 2, 13, opt)[1].v, 0, 1e-9);
+  const col = j => Array.from({ length: 51 }, () => Array.from({ length: 13 }, (_, k) => k === j ? 1 : 0));
+  near('lanes: 12.5 ft roadway, nothing reaches a point 0.5 ft from the curb', G.llPlace(col(12), 2, 13, Object.assign({ W: 12.5 }, opt))[1].v, 0, 1e-9);
+  is('lanes: 12.5 ft roadway, a wheel reaches 2 ft from the curb, between grid columns', G.llPlace(col(11), 2, 13, Object.assign({ W: 12.5 }, opt))[1].v > 0, true);
+  const signIL = Array.from({ length: 51 }, (_, j) => Array(13).fill(j === 20 || j === 27 ? 1 : -1));
+  near('axles: an axle on the opposite sign is neglected, not subtracted (3.6.1.3.1)', G.llPlace(signIL, 2, 13, opt)[1].v, 105.216, 1e-3, 'audit reproduction');
+  // a girder that starts on a diaphragm takes no deck beyond its first bearing
+  const W = G.build({ mode: 'alignment', ext: 0, alignment: { sta0: 0, x0: 0, y0: 0, dir0: 0, elements: [{ type: 'line', L: 200 }] },
+    girders: [-15, -6, 0, 6, 15].map((y, i) => ({ id: 'G' + (1 + i), offsets: [[i === 2 ? 50 : 0, y], [200, y]], ...(i === 2 ? { startOn: 'D1' } : {}) })),
+    supports: [{ id: 'A', sta: 0, skew: 0, kind: 'abutment' }, { id: 'P', sta: 100, skew: 0 }, { id: 'B', sta: 200, skew: 0, kind: 'abutment' }],
+    diaphragms: [{ id: 'D1', sta: 50, skew: 0, from: 'G2', to: 'G4' }], crossframes: { spacing: 20 } });
+  const WR = G.analyze(W, { deck: { ts: 8, wear: 0, haunch: 0, sip: 0, ohL: 3, ohR: 3, wc: 0.15 }, loads: { dw: 20, dwEdge: 0 } });
+  const sumR = k => WR.res[k].reac.reduce((a, r) => a + r.R, 0);
+  near('partial girder: deck weight = 36 ft x 200 ft x 8 in x 0.150 kcf, kip', sumR('deck'), 36 * 200 * 8 / 12 * 0.15, 1e-6);
+  near('partial girder: DW = 36 ft x 200 ft x 20 psf, kip', sumR('dw'), 36 * 200 * 0.02, 1e-6);
+  const S = G.build({ mode: 'alignment', ext: 0, alignment: { sta0: 0, x0: 0, y0: 0, dir0: 0, elements: [{ type: 'line', L: 120 }] }, girders: [-12, -4, 4, 12].map((y, i) => ({ id: 'G' + (1 + i), offsets: [[0, y], [120, y]] })),
+    supports: [{ id: 'A', sta: 0, skew: 40, kind: 'abutment' }, { id: 'B', sta: 120, skew: 40, kind: 'abutment' }], crossframes: { spacing: 20 } });
+  const SR = G.analyze(S, { deck: { ts: 8, wear: 0, haunch: 0, sip: 0, ohL: 3, ohR: 3, wc: 0.15 }, loads: { dw: 0, dwEdge: 0 } });
+  near('skewed bridge: deck weight unchanged = 30 ft x 120 ft x 8 in x 0.150 kcf, kip', SR.res.deck.reac.reduce((a, r) => a + r.R, 0), 30 * 120 * 8 / 12 * 0.15, 1e-6);
+  // cross-frame diagonal L6x6x1/2: shear lag from the bolts in a line (Table 6.8.2.2-1)
+  const F = G.build({ mode: 'concentric', concentric: { R: 450, turn: 'L', nG: 3, spacing: 9, spans: [90], skews: [0, 0], ext: 0, crossframes: { spacing: 18 } } });
+  const R = G.analyze(F, { crossframe: { diag: { shape: 'L6X6X1/2' } } }), U = nb => G.xfDesign(R, null, { nb }).rows.find(q => q.member.startsWith('diagonal')).check.U;
+  near('bolts: 2 in a line, U = 1 - x/L = 1 - 1.67/3', U(2), 0.4433, 1e-3, 'Table 6.8.2.2-1 case 2');
+  near('bolts: 3 in a line, U = 0.60', U(3), 0.6, 1e-9, 'Table 6.8.2.2-1 case 8');
+  near('bolts: 4 in a line, U = 0.80', U(4), 0.8, 1e-9, 'Table 6.8.2.2-1 case 8');
+});
+
+guard('Audit batch 1: steel line girder', () => {
+  const sc = load('steel-line-girder'), S = sc.LGCheck, m = structuredClone(sc.LG_EXAMPLES.nsba2);
+  m.sections.length = 1; m.pour.on = false; m.loads = { dc1: 1, dc2: 0.25, dw: 0.125, selfWeight: false, misc: 0, steelAdd: 0 };
+  m.spans = [90]; m.ranges = [{ from: 0, to: 90, sec: 'S1' }]; m.bracing.locs = '0 15 30 45 60 75 90';
+  Object.assign(m.df, { roadway: 22, overrideM: 0, overrideV: 0, S: 6, Ng: 4, de: 2, skew: 45 });
+  const t = sc.MDXWrite.write(m, S.run(structuredClone(m)), {}).text, kw = k => ((t.match(new RegExp('^ *' + k + ' +(.*)$', 'm')) || [])[1] || '').trim();
+  is('MDX file: 22 ft roadway, lane width half the roadway', kw('LANEW'), '11.');
+  is('MDX file: 22 ft roadway, two lanes', kw('NL'), '2');
+  // a cover-plated girder: the stud force uses the whole steel section (6.10.10.4.2)
+  Object.assign(m.sections[0], { cpbB: 12, cpbT: 0.75 }); m.deck.beff = 132; m.fatigue.adtt = 0; Object.assign(m.df, { roadway: 40, S: 11, skew: 0, overrideM: 1, overrideV: 1 });
+  const st = sc.LGElev.studs(m, S.run(structuredClone(m)), {}), reg = st.regions[0];
+  near('studs: P = Fy (bf tf + D tw + bf tf + cover plate) = 50 x 60.5, kip', reg.P, 50 * (16 * 1.25 + 42 * 0.5 + 14 * 0.75 + 12 * 0.75), 1e-6, 'hand');
+  near('studs: n = P / Qr', reg.nReq, reg.P / st.Qr, 1e-9);
+  is('studs: the layout provides at least n', st.regions.every(q => q.nProv >= q.nReq - 1e-9), true);
+  // a hybrid girder: each web run carries its own yield strength into the MDX file
+  const hy = structuredClone(m); hy.sections = [{ ...m.sections[0], cpbB: 0, cpbT: 0 }, { ...m.sections[0], id: 'S2', cpbB: 0, cpbT: 0, Fyw: 36 }];
+  hy.ranges = [{ from: 0, to: 45, sec: 'S1' }, { from: 45, to: 90, sec: 'S2' }];
+  const th = sc.MDXWrite.write(hy, S.run(structuredClone(hy)), {}).text;
+  is('MDX file: web yield by run, 50 then 36 ksi', ((th.match(/^ *FYW +(.*)$/m) || [])[1] || '').trim(), '50. 36.');
+});
+
+guard('Audit batch 1: Just Live Load permit input', () => {
+  const E = load('just-live-load', true).module.exports;
+  const run = (w, s) => { const r = E.analyze({ spans: [100], segments: [{ len: 100, E: 29000, I1: 50000, I2: '' }], divisions: 10, segPts: false, extraPts: '',
+    options: { step: 0.25, varInc: 1, hl93: { on: false, im: 33, lane: 0.64, dual: 'spec', dfM: 1, dfV: 1 }, hs: { on: false }, legal: { on: false }, permits: [{ on: true, name: 'P', weights: w, spacings: s }] } });
+    const k = r.model.resp.findIndex(q => q.type === 'M' && Math.abs(r.model.sections[q.sec].x - 50) < 1e-6), f = r.families.find(q => q.id === 'permit0'); return { r, M: f ? f.max[k] : null }; };
+  const bad = run('10 40k 10', '10ft 10');
+  is('permit with "40k" and "10ft": skipped, not read as a lighter vehicle', bad.M, null);
+  is('permit with "40k" and "10ft": warns which entries are not numbers', /axle weight 2 \("40k"\), spacing 1 \("10ft"\)/.test(bad.r.warnings.join(' ')), true);
+  near('permit 10-40-10 kip at 10 ft, 100 ft span: midspan moment, k-ft', run('10 40 10', '10 10').M, 40 * 25 + 2 * 10 * 20, 1e-6, 'hand');
+  near('single 40 kip axle, blank spacing: midspan moment, k-ft', run('40', '').M, 40 * 25, 1e-6, 'hand');
+});
+
+guard('Audit batch 1: concrete slab edge strip', () => {
+  const S = load('concrete-slab-bridge').SlabCheck, run = n => S.run({ spans: [40], width: 36, h: 20, fc: 4, parapet: { n, base: 19 }, reinf: { bot: [{ from: 0, to: 40, bar: '#8', s: 6 }] } });
+  const r0 = run(0), r2 = run(2);
+  near('no parapets: roadway is the full 36 ft width', r0.road, 36, 1e-9);
+  is('no parapets: three lanes', r0.NL, 3);
+  near('no parapets: edge strip has no parapet base (4.6.2.1.4b), in.', r0.strip.Eedge, 12 + r0.strip.Es1 / 4, 1e-9, '12 + E/4');
+  near('no parapets: edge LL+IM moment, k-ft/ft', r0.pts.find(p => p.x === 20).LLp.edge, 74.927, 0.01, 'audit reproduction');
+  near('no parapets: inventory rating', r0.rating.inventory.inv, 0.436, 0.002);
+  near('two parapets: edge strip with the 19 in. base, in. (unchanged)', r2.strip.Eedge, 72, 1e-9, '12 + 19 + E/4, capped at 72');
+});
+
+guard('Audit batch 1: concrete line girder', () => {
+  const P = load('concrete-line-girder').PPCHECK, m = clgEngineModel(fixture('clg-dg34.json')), r = P.run(m), p = r.pois[1];
+  is('flexure near the end: the strand force is capped at what is developed', p.flex.capped, true);
+  near('flexure near the end: developed force T = Σ n A fx, kip', p.flex.T, 1541.55, 0.05, 'audit reproduction');
+  near('flexure near the end: fps = T / Aps', p.flex.fps * p.flex.Aeff, p.flex.T, 1e-6);
+  near('flexure near the end: φMn, k-ft', p.Mr, 8367.54, 0.5, 'audit reproduction');
+  const un = P.run({ ...m, spans: [80, 159.125] }), eq = P.run({ ...m, spans: [80, 80] });
+  near('unequal spans: the 80 ft beam keeps its own losses (prestress force at 40 ft, kip)', un.pois.find(q => q.x === 40).Fs, eq.pois.find(q => q.x === 40).Fs, 1e-6, 'same beam in an 80-80 bridge');
+  is('unequal spans: the beams get their own losses and a note says so', un.losses.byBeam.length === 2 && un.losses.byBeam[0].fpe < un.losses.byBeam[1].fpe && un.warn.some(w => /different lengths/.test(w)), true);
+  is('equal spans: no note', eq.warn.some(w => /different lengths/.test(w)), false);
 });
 
 (async () => {

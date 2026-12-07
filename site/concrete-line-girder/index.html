@@ -708,30 +708,43 @@ a{color:var(--accent)}
     }
     const wBeam = kind === 'deck' ? shp.wnet : shp.wt;
     const tieMoment = (L, n, P) => { let M = 0; for (let k = 1; k <= n; k++) { const x = k * L / (n + 1); M += P * Math.min(x, L - x) / 2; } return M; }; // DG 3.5 Fig. 1, at midspan
-    const Mb = kind === 'deck' ? wBeam * Lb0.Lnc ** 2 / 8 + tieMoment(Lb0.Lnc, nTies, PT) : wBeam * Lb0.Lb ** 2 / 8;
+    // each beam is cast and released on its own length, so elastic shortening (and what follows from it) is computed per
+    // beam: the beam's own weight moment at release. Continuity made later does not change it
+    const nTiesOf = b => (kind === 'deck' && shp.void > 0 && !(m.ties === 0) ? Math.max(1, Math.ceil(b.Lnc / 25 - 1 - 1e-9)) : 0);
+    const MbOf = b => (kind === 'deck' ? wBeam * b.Lnc ** 2 / 8 + tieMoment(b.Lnc, nTiesOf(b), PT) : wBeam * b.Lb ** 2 / 8);
+    const Mb = MbOf(Lb0);
     const Fi = ApsT * fpbt;
-    let ratio = 0.9, dES = 0, fcgp = 0, it = 0;
-    for (; it < 50; it++) {
-      const Ft = ratio * Fi;
-      fcgp = Ft / A + Ft * eC * eC / I - Mb * 12 * eC / I;
-      dES = EP / Eci * fcgp;
-      const r = (fpbt - dES) / fpbt;
-      if (Math.abs(r - ratio) < 1e-6) { ratio = r; break; }
-      ratio = r;
-    }
     const gh = 1.7 - 0.01 * H, gst = 5 / (1 + fci);
-    let dLT = 10 * fpbt * ApsT / A * gh * gst + 12 * gh * gst + 2.4;
-    let dCorr = 0;
-    if (kind === 'deck' && m.overlay && m.overlay.type && m.overlay.type !== 'concrete') { dCorr = h >= 42 ? 2.5 : h >= 33 ? 3.5 : 4.5; dLT += dCorr; }
-    let dT = dES + dLT, fpe = fpbt - dT, fpt = fpbt - dES; // LFD: replaced below by the 9.16.2 losses once the dead loads are known
-    let losses = { Fi, fpbt, dES, fcgp, Mb, ratio, dLT, dCorr, dT, fpe, fpt, pct: dT / fpbt * 100, gh, gst, Eci, Eb, Ep: EP, iterations: it + 1 };
+    function lrfdLosses(b) {
+      const Mb = MbOf(b);
+      let ratio = 0.9, dES = 0, fcgp = 0, it = 0;
+      for (; it < 50; it++) {
+        const Ft = ratio * Fi;
+        fcgp = Ft / A + Ft * eC * eC / I - Mb * 12 * eC / I;
+        dES = EP / Eci * fcgp;
+        const r = (fpbt - dES) / fpbt;
+        if (Math.abs(r - ratio) < 1e-6) { ratio = r; break; }
+        ratio = r;
+      }
+      let dLT = 10 * fpbt * ApsT / A * gh * gst + 12 * gh * gst + 2.4;
+      let dCorr = 0;
+      if (kind === 'deck' && m.overlay && m.overlay.type && m.overlay.type !== 'concrete') { dCorr = h >= 42 ? 2.5 : h >= 33 ? 3.5 : 4.5; dLT += dCorr; }
+      const dT = dES + dLT;
+      return { Fi, fpbt, dES, fcgp, Mb, ratio, dLT, dCorr, dT, fpe: fpbt - dT, fpt: fpbt - dES, pct: dT / fpbt * 100, gh, gst, Eci, Eb, Ep: EP, iterations: it + 1, Lb: b.Lb, span: b.i + 1 };
+    }
+    const lossBy = new Map(beams.map(b => [b.i, lrfdLosses(b)])); // LFD: replaced below by the 9.16.2 losses once the dead loads are known
+    let losses = lossBy.get(Lb0.i); // the longest beam: shown in the losses table
+    let dT = losses.dT, fpe = losses.fpe, fpt = losses.fpt, dES = losses.dES, fcgp = losses.fcgp, ratio = losses.ratio, dLT = losses.dLT, dCorr = losses.dCorr;
+    const LS = Lb => lossBy.get(beams.reduce((a, q) => (Math.abs(q.Lb - Lb) < Math.abs(a.Lb - Lb) ? q : a)).i); // the losses of the beam of length Lb
 
     // ----- section geometry for strength -----
     const ttop = kind === 'deck' ? shp.tTop : shp.ttf, btop = kind === 'deck' ? shp.b : shp.btf; // DG 3.5: b = beam width
     const bweb = kind === 'deck' ? shp.bwTot : shp.bw;
     const kps = 0.28, a1 = 0.85;
     // positive flexure; Aeff = developed strand area (in^2), yps = its centroid above beam bottom
-    function flexPos(Aeff, yps) {
+    // Tcap (kip, optional): the force the partly developed strands can carry at the point (Σ n A fx, 5.9.4.3.2). Solving
+    // with the reduced area alone would raise fps above what the strands have developed, so the force is limited to Tcap
+    function flexPos(Aeff, yps, Tcap) {
       if (!(Aeff > 0)) return { Mn: 0, c: 0, a: 0, fps: 0, dp: 0, phi: 1, et: 0, case: '-' };
       let lay, htot; // compression layers from the top: [width, thickness]
       if (comp) { const r = Eb / dk.E; lay = [[cs.beff, dk.t]].concat(dk.gap > 0 ? [[shp.btf, dk.gap]] : [], [[btop * r, ttop], [bweb * r, 1e9]]); htot = h + dk.gap + dk.t; } // beam concrete transformed to deck concrete (DG 3.4)
@@ -749,20 +762,34 @@ a{color:var(--accent)}
           res = { Mn: Mn / 12, c, a, fps, dp, b1, fcc, Aeff, bw: b, Ff, Mf, a1, kps, layer: k, case: k === 0 ? 'rectangular' : (comp && k === 1 ? 'NA in top flange' : 'NA in web') };
         }
       }
+      if (Tcap > 0 && Aeff * res.fps > Tcap * (1 + 1e-9)) { // equilibrium at the developed force T: a from T, Mn = T(dp − a/2) …
+        res = null;
+        for (let k = 0; k < lay.length && !res; k++) {
+          const b = lay[k][0];
+          let Ff = 0, Mf = 0, zt = 0;
+          for (let j = 0; j < k; j++) { const [bj, tj] = lay[j]; const F = a1 * fcc * (bj - b) * tj; Ff += F; Mf += F * (zt + tj / 2); zt += tj; }
+          const c = Math.max(Tcap - Ff, 0) / (a1 * fcc * b1 * b), a = b1 * c;
+          if (a <= zt + lay[k][1] + 1e-9 || k === lay.length - 1) {
+            const fps = Tcap / Aeff, Mn = Tcap * (dp - a / 2) - Mf + Ff * a / 2;
+            res = { Mn: Mn / 12, c, a, fps, dp, b1, fcc, Aeff, bw: b, Ff, Mf, a1, kps, layer: k, capped: true, T: Tcap, case: k === 0 ? 'rectangular' : (comp && k === 1 ? 'NA in top flange' : 'NA in web') };
+          }
+        }
+      }
       const dt = htot - (kind === 'deck' ? 1.75 : 2 + d / 2); // extreme strand row (5.5.4.2)
-      const et = 0.003 * (dt - res.c) / res.c;
+      const et = 0.003 * (dt - res.c) / Math.max(res.c, 1e-9);
       res.phi = clamp(0.75 + 0.25 * (et - 0.002) / 0.003, 0.75, 1.0); res.et = et; res.dt = dt;
       return res;
     }
     // Standard Specifications 9.17 (bonded strands only): f*su from 9-17, rectangular 9-13 when a ≤ t, flanged 9-14
     // otherwise; b′ is the beam top flange under a composite deck (the web of the T the slab forms) and both side walls of a
     // deck beam; reinforcement index limited to 0.36β1 (9.18.1, 9-22 / 9-23)
-    function flexLFD(Aeff, yps) {
+    function flexLFD(Aeff, yps, Tcap) {
       if (!(Aeff > 0)) return { Mn: 0, c: 0, a: 0, fps: 0, dp: 0, phi: 1, case: '-', lfd: true };
       const htot = comp ? h + dk.gap + dk.t : h, dp = htot - yps;
       const b = comp ? cs.beff : btop, t = comp ? dk.t : ttop, bw = comp ? shp.btf : bweb, fcf = comp ? dk.fc : fc;
       const b1 = beta1(fcf), gam = 0.28, rho = Aeff / (b * dp);
-      const fsu = FPU * (1 - gam / b1 * rho * FPU / fcf);
+      let fsu = FPU * (1 - gam / b1 * rho * FPU / fcf);
+      const capped = Tcap > 0 && Aeff * fsu > Tcap * (1 + 1e-9); if (capped) fsu = Tcap / Aeff; // not above the developed force (9.28)
       let a = Aeff * fsu / (0.85 * fcf * b), Mn, idx, cas, Asf = 0, Asr = Aeff;
       if (a <= t + 1e-9) { idx = rho * fsu / fcf; Mn = Aeff * fsu * dp * (1 - 0.6 * idx); cas = 'rectangular'; }
       else {
@@ -772,7 +799,7 @@ a{color:var(--accent)}
       }
       const idxMax = 0.36 * b1, over = idx > idxMax + 1e-12;
       if (over) Mn = (0.36 * b1 - 0.08 * b1 * b1) * fcf * (cas === 'rectangular' ? b : bw) * dp * dp + (cas === 'flanged' ? 0.85 * fcf * (b - bw) * t * (dp - 0.5 * t) : 0);
-      return { Mn: Mn / 12, a, c: a / b1, fps: fsu, dp, b1, fcc: fcf, Aeff, b, bw, t, rho, idx, idxMax, over, Asf, Asr, gam, phi: 1.0, case: cas, lfd: true };
+      return { Mn: Mn / 12, a, c: a / b1, fps: fsu, dp, b1, fcc: fcf, Aeff, b, bw, t, rho, idx, idxMax, over, Asf, Asr, gam, phi: 1.0, case: cas, lfd: true, capped, T: capped ? Tcap : undefined };
     }
     const flexAt = lfd ? flexLFD : flexPos;
     // midspan flexure with all strands to set fps for ld (5.9.4.3.2)
@@ -786,10 +813,11 @@ a{color:var(--accent)}
 
     // development / transfer at distance z (ft) from the beam end
     const harpF = m.harp > 0 ? +m.harp : 0.4; // hold-down points from each end, fraction of beam length
+    const kapD = lfd ? 1.0 : (h > 24 ? 1.6 : 1.0); // bonded development factor (5.9.4.3.2; 1.0 for LFD 9.28)
     function strandState(g, z, Lb) {
       const dd = Math.min(z, Lb - z); // nearer end
       const s = (dd - g.Ldb) * 12; // in. past bond start
-      const ld = g.Ldb > 0 ? ldDb : ldB;
+      const fpe = LS(Lb).fpe, ld = (g.Ldb > 0 ? 2.0 : kapD) * (fl0.fps - 2 / 3 * fpe) * d; // this beam's prestress and development length
       const tr = clamp(s / lt, 0, 1);
       let fx;
       if (s <= 0) fx = 0; else if (s < lt) fx = fpe * s / lt; else if (s < ld) fx = fpe + (fl0.fps - fpe) * (s - lt) / (ld - lt); else fx = fl0.fps;
@@ -1040,12 +1068,12 @@ a{color:var(--accent)}
       return { M, V, Ma };
     }
 
-    // Standard Specifications 9.16.2: ΔfS = SH + ES + CRc + CRs at midspan of the longest beam (low-relaxation strand);
+    // Standard Specifications 9.16.2: ΔfS = SH + ES + CRc + CRs at midspan of each beam (low-relaxation strand);
     // fcir with the strand force after elastic shortening and the beam weight on its length, iterated; or the lump sum
     // of Table 9.16.2.2. The loss at transfer is ES.
-    function lfdLosses() {
+    function lfdLosses(b) {
       const opt = Lf.losses === 'lump' ? 'lump' : 'refined';
-      const iB = beams.indexOf(Lb0), xm = supX[iB] + spans[iB] / 2;
+      const iB = b.i, xm = supX[iB] + spans[iB] / 2, Mb = MbOf(b);
       let ES = 0, fcir = 0, it = 0;
       for (; it < 50; it++) { const P = ApsT * (fpbt - ES); fcir = P / A + P * eC * eC / I - Mb * 12 * eC / I; const n2 = EPx / Eci * fcir; if (Math.abs(n2 - ES) < 1e-7) { ES = n2; break; } ES = n2; }
       ES = Math.max(ES, 0);
@@ -1054,14 +1082,17 @@ a{color:var(--accent)}
       const SH = Math.max(17 - 0.15 * H, 0), CRc = Math.max(12 * fcir - 7 * fcds, 0);
       const CRs = Math.max(5 - 0.10 * ES - 0.05 * (SH + CRc), 0);
       const tot = opt === 'lump' ? 45 : SH + ES + CRc + CRs;
-      dT = tot; fpe = fpbt - tot; fpt = fpbt - ES;
-      if (opt === 'lump' && fc < 5 - 1e-9) warn.push('Table 9.16.2.2 gives the 45 ksi lump-sum loss for pretensioned strand at f′c = 5,000 psi only; use the refined losses (9.16.2.1) for lower strengths.');
-      if (fpe < 0.5 * FPU) warn.push('Effective prestress ' + fpe.toFixed(1) + ' ksi is below 0.5f′s, so Equation 9-17 for f*su does not apply (9.17.4.1).');
+      const fpe = fpbt - tot, fpt = fpbt - ES;
+      if (b === Lb0 && opt === 'lump' && fc < 5 - 1e-9) warn.push('Table 9.16.2.2 gives the 45 ksi lump-sum loss for pretensioned strand at f′c = 5,000 psi only; use the refined losses (9.16.2.1) for lower strengths.');
+      if (fpe < 0.5 * FPU && !warn.some(t => /below 0\.5f′s/.test(t))) warn.push('Effective prestress ' + fpe.toFixed(1) + ' ksi is below 0.5f′s, so Equation 9-17 for f*su does not apply (9.17.4.1).');
       return { lfd: true, method: opt, Fi: ApsT * fpbt, fpbt, dES: ES, fcir, fcgp: fcir, Mb, SH, CRc, CRs, fcds, Ma, M2, xm, eC, dT: tot, fpe, fpt, pct: tot / fpbt * 100, Eci, Eb, Ep: EPx, iterations: it + 1, dLT: tot - ES, dCorr: 0, ratio: (fpbt - ES) / fpbt };
     }
 
     // ----- Standard Specifications losses (9.16.2), after the dead loads are known -----
-    if (lfd) losses = lfdLosses();
+    if (lfd) { beams.forEach(b => lossBy.set(b.i, lfdLosses(b))); losses = lossBy.get(Lb0.i); dT = losses.dT; fpe = losses.fpe; fpt = losses.fpt; }
+    { const fs = [...lossBy.values()].map(q => q.fpe), lo = Math.min(...fs), hi = Math.max(...fs);
+      losses.byBeam = beams.map(b => { const q = lossBy.get(b.i); return { span: b.i + 1, Lb: b.Lb, dES: q.dES, dT: q.dT, fpe: q.fpe, fpt: q.fpt }; });
+      if (hi - lo > 0.05) warn.push('Beams of different lengths: prestress losses are computed for each beam (f_pe ' + lo.toFixed(1) + '–' + hi.toFixed(1) + ' ksi); the losses table shows the longest beam.'); }
     // midspan flexure with all strands sets the strand stress for development (5.9.4.3.2; LFD 9.28.1)
     const fl0 = flexAt(ApsF, yF);
     const kap = lfd ? 1.0 : (h > 24 ? 1.6 : 1.0);
@@ -1286,7 +1317,7 @@ a{color:var(--accent)}
         return wN * u * (Lm - u) / 2 - wN * Lc * Lc / 2;
       };
       [...zs].filter(z => z > 0 && z <= Lb / 2 + 1e-9).sort((a, b2) => a - b2).forEach(z => {
-        const ps = prestress(z, Lb, fpt);
+        const ps = prestress(z, Lb, LS(Lb).fpt);
         const M = Mlift(z) * 12;
         let ft = ps.F / A - ps.F * ps.e / St + M / St, fb = ps.F / A + ps.F * ps.e / Sb - M / Sb;
         let trR = null;
@@ -1341,7 +1372,7 @@ a{color:var(--accent)}
       const b = p.beam;
       if (p.z != null) {
         const z = p.z, Lb = b.Lb;
-        const ps = prestress(z, Lb, fpe); p.Fs = ps.F; p.e = ps.e;
+        const ps = prestress(z, Lb, LS(Lb).fpe); p.Fs = ps.F; p.e = ps.e;
         const Snt = St, Snb = Sb;
         const Sct = comp ? cs.St : St, Scb = comp ? cs.Sb : Sb;
         const M1 = p.MDC1 * 12, M2 = (p.MDC2 + p.MDW) * 12, ML = Math.max(p.MLLp, 0) * 12, MF = Math.max(p.MFLp, 0) * 12;
@@ -1373,7 +1404,7 @@ a{color:var(--accent)}
         }
         // positive flexure with developed strands
         const dv = developed(z, Lb, flexFilt);
-        p.flex = flexAt(dv.Ae, dv.y);
+        p.flex = flexAt(dv.Ae, dv.y, dv.T);
         p.Mr = p.flex.phi * p.flex.Mn;
         // minimum reinforcement (5.6.3.3)
         const fr = 0.24 * Math.sqrt(fc), fcpe = p.Fs / A + p.Fs * p.e / Sb;
@@ -1427,7 +1458,7 @@ a{color:var(--accent)}
           const b = beams[bi]; const z = bi === k - 1 ? b.Lb - lt / 12 : lt / 12;
           const x = b.xa - ext + z;
           const q = addPoiLate(x, 'transfer from pier');
-          const ps = prestress(z, b.Lb, fpe);
+          const ps = prestress(z, b.Lb, LS(b.Lb).fpe);
           const M1 = q.MDC1 * 12, M2 = (q.MDC2 + q.MDW) * 12, MLn = Math.min(q.MLLn, 0) * 12, MFn = Math.min(q.MFLn, 0) * 12;
           const crq = crackedNeg(sa.As, sa.ds); // As at the pier carried to the flange check (DG 3.4)
           const S2 = crq.Sbc;
@@ -1531,7 +1562,7 @@ a{color:var(--accent)}
         const useNeg = cont && p.MuN < 0 && Math.abs(p.MuN) > Math.abs(p.MuP);
         const Mu = useNeg ? Math.abs(p.MuN) : Math.abs(p.MuP);
         const Vu = Math.max(Math.abs(p.VuP), Math.abs(p.VuN));
-        const rf = sqp(fc), ps = prestress(z, Lb, fpe);
+        const rf = sqp(fc), ps = prestress(z, Lb, LS(Lb).fpe);
         let ny = 0, nn = 0; strands.forEach(g => { const q = strandState(g, z, Lb); ny += g.n * q.y; nn += g.n; });
         const yAll = ny / nn, dP = hc - yAll, dRaw = useNeg ? AsAt(p.x).ds : dP, dS = Math.max(dRaw, 0.8 * hc);
         const Vd = Math.abs(p.VDC1 + p.VDC2 + p.VDW), Md = Math.abs(p.MDC1 + p.MDC2 + p.MDW);
@@ -1551,7 +1582,7 @@ a{color:var(--accent)}
         const Vci = Math.max(0.6 * rf * bv * dS + Vd + Vi * Mcr / Mmax, 1.7 * rf * bv * dS);
         const yc = comp ? Math.min(cs.yb, h - ttop) : yb; // composite centroid, or the web–flange junction when it lies in the flange
         const fpc = comp ? ps.F / A - ps.F * ps.e * (yc - yb) / I + p.MDC1 * 12 * (yc - yb) / I : ps.F / A;
-        let Vp = 0; strands.forEach(g => { if (!g.draped) return; const q = strandState(g, z, Lb); Vp += g.n * Aps1 * fpe * q.tr * Math.sin(Math.atan(q.slope)); });
+        let Vp = 0; strands.forEach(g => { if (!g.draped) return; const q = strandState(g, z, Lb); Vp += g.n * Aps1 * LS(Lb).fpe * q.tr * Math.sin(Math.atan(q.slope)); });
         const Vcw = (3.5 * rf + 0.3 * fpc) * bv * dS + Vp, Vc = Math.min(Vci, Vcw);
         const Vs0 = st.Av * fyv * dS / st.s, VsMax = 8 * rf * bv * dS, Vs = Math.min(Vs0, VsMax), Vn = Vc + Vs;
         const sReq = Vu / phiV - Vc > 0 ? st.Av * fyv * dS / (Vu / phiV - Vc) : Infinity;
@@ -1603,7 +1634,7 @@ a{color:var(--accent)}
         const method = shearMethod === 'simplified' && !belowMin ? 'simplified' : 'general';
         if (method === 'simplified') {
           // 5.7.3.4.3: Vc = min(Vci, Vcw); Vp enters through Vcw only
-          const rf = Math.sqrt(fc), ps = prestress(z, Lb, fpe);
+          const rf = Math.sqrt(fc), ps = prestress(z, Lb, LS(Lb).fpe);
           const Vd = Math.abs(p.VDC1 + p.VDC2 + p.VDW), Md = p.MDC1 + p.MDC2 + p.MDW;
           // Vi from the loading that gives Mmax (5.7.3.4.3), dead loads factored toward the same direction, never above Vu
           // the permanent-load factors are those of the maximum-moment combination (as in factorP): the maximum factor
@@ -1701,7 +1732,7 @@ a{color:var(--accent)}
       else if (simpV) Object.assign(p, concurrentLRFD(x, 'r', dualAt(x), i, gPs.V));
       factorP(p);
       p.g = gP; p.gNeg = gN;
-      const dvp = developed(p.z, b.Lb, flexFilt); p.flex = flexAt(dvp.Ae, dvp.y);
+      const dvp = developed(p.z, b.Lb, flexFilt); p.flex = flexAt(dvp.Ae, dvp.y, dvp.T);
       if (cont && p.MuN < 0) { const sa = AsAt(x); p.fneg = flexNeg(sa.As, sa.ds); if (lfd) p.fneg.phi = 0.9; }
       return p;
     }
@@ -1711,7 +1742,7 @@ a{color:var(--accent)}
     beams.forEach((b, bi) => {
       if (bi > 0 && beams.slice(0, bi).some(q => Math.abs(q.Lnc - b.Lnc) < 1e-6)) return;
       const Lin = b.Lb * 12;
-      const psC = prestress(b.Lb / 2, b.Lb, fpt), psE = prestress(Math.min(lt / 12 + 1e-6, b.Lb / 2), b.Lb, fpt);
+      const psC = prestress(b.Lb / 2, b.Lb, LS(b.Lb).fpt), psE = prestress(Math.min(lt / 12 + 1e-6, b.Lb / 2), b.Lb, LS(b.Lb).fpt);
       const anyDrape = strands.some(g => g.draped);
       const Ft = psC.F;
       const Dcp = (anyDrape ? Ft * Lin ** 2 / (Eci * I) * (0.0983 * psC.e + 0.0267 * psE.e) : Ft * Lin ** 2 * psC.e / (8 * Eci * I)) * 1.80;
@@ -1855,7 +1886,8 @@ a{color:var(--accent)}
           const yps = yb - p.e;
           const dS = comp ? nP * (p.MDC1a * 12 * p.e / I + (p.MDC2 + p.MDW) * 12 * (cs.yb - yps) / cs.I) : nP * (p.MDC1a + p.MDW) * 12 * p.e / I;
           const lS = comp ? nP * p.MLLp * 12 * (cs.yb - yps) / cs.I : nP * p.MLLp * 12 * p.e / I;
-          if (lS > 1e-9) Rr.rows.push({ lim: 'Prestressing steel', basis: '0.8f*y inventory, 0.9f*y operating', x: p.x, span: p.span, cap: 0.8 * fyS, capOp: 0.9 * fyS, dead: fpe + dS, fpe, dS, ll: lS, inv: (0.8 * fyS - fpe - dS) / lS, op: (0.9 * fyS - fpe - dS) / lS });
+          const fpeB = LS(p.beam ? p.beam.Lb : Lb0.Lb).fpe;
+          if (lS > 1e-9) Rr.rows.push({ lim: 'Prestressing steel', basis: '0.8f*y inventory, 0.9f*y operating', x: p.x, span: p.span, cap: 0.8 * fyS, capOp: 0.9 * fyS, dead: fpeB + dS, fpe: fpeB, dS, ll: lS, inv: (0.8 * fyS - fpeB - dS) / lS, op: (0.9 * fyS - fpeB - dS) / lS });
         }
         if (p.MrN != null && p.MLLn < -1e-6) {
           const dead = -A1 * (p.MDC1 + p.MDC2 + p.MDW);
@@ -2445,7 +2477,20 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
       const fcc = F.fcc, b1 = F.b1;
       L.push({ lhs: 'β_{1}', expr: '0.85 − 0.05(f′_{c} − 4) ≥ 0.65', sub: "f′_{c} = " + fn(fcc, 2) + ' ksi' + (res.comp ? ' (deck)' : ''), res: fn(b1, 3), ref: '5.6.2.2' });
       let c;
-      if (!(F.Ff > 0)) {
+      if (F.capped) { // partly developed strands: equilibrium at the force they have developed
+        L.push({ lhs: 'T', expr: 'Σn A_{ps1} f_{px}', sub: 'strand force developed at the point (transfer and development, 5.9.4.3.2); less than A_{ps}f_{ps} from 5.6.3.1.1', res: fx(F.T, 1), unit: 'k' });
+        if (F.Ff > 0) L.push({ lhs: 'C_{f}', expr: 'Σα_{1}f′_{c}(b_{j} − b_{w})h_{j}', sub: 'compression flange overhangs above the neutral-axis layer (' + F.case + ')', res: fx(F.Ff, 1), unit: 'k' });
+        c = Math.max(F.T - (F.Ff || 0), 0) / (F.a1 * fcc * b1 * F.bw);
+        L.push({ lhs: 'c', expr: F.Ff > 0 ? '\\f{T − C_{f}}{α_{1}f′_{c}β_{1}b_{w}}' : '\\f{T}{α_{1}f′_{c}β_{1}b}', sub: '\\f{' + fx(F.T, 1) + (F.Ff > 0 ? ' − ' + fx(F.Ff, 1) : '') + '}{0.85×' + fn(fcc, 2) + '×' + fn(b1, 3) + '×' + fn(F.bw, 2) + '}', res: fn(c, 3), unit: 'in.' });
+        const a = b1 * c, Mn = (F.T * (F.dp - a / 2) + (F.Ff || 0) * a / 2 - (F.Mf || 0)) / 12;
+        L.push({ lhs: 'a', expr: 'β_{1}c', sub: fn(b1, 3) + ' × ' + fn(c, 3), res: fn(a, 3), unit: 'in.' });
+        L.push({ lhs: 'M_{n}', expr: F.Ff > 0 ? 'T(d_{p} − \\f{a}{2}) + ΣC_{f}(\\f{a}{2} − z_{f})' : 'T(d_{p} − \\f{a}{2})', sub: '[' + fx(F.T, 1) + ' × (' + fn(F.dp, 2) + ' − ' + fn(a / 2, 3) + ')' + (F.Ff > 0 ? ' + ' + fx(F.Ff * a / 2 - F.Mf, 0) : '') + '] / 12', res: fx(Mn, 0), unit: 'k-ft' });
+        const et = 0.003 * (F.dt - c) / c, phi = Math.max(0.75, Math.min(1, 0.75 + 0.25 * (et - 0.002) / 0.003));
+        L.push({ lhs: 'ε_{t}', expr: '0.003\\f{d_{t} − c}{c}', sub: '0.003 × \\f{' + fn(F.dt, 2) + ' − ' + fn(c, 3) + '}{' + fn(c, 3) + '}', res: fn(et, 5) });
+        L.push({ lhs: 'φ', expr: '0.75 ≤ 0.75 + \\f{0.25(ε_{t} − ε_{cl})}{ε_{tl} − ε_{cl}} ≤ 1.0', sub: 'ε_{cl} = 0.002, ε_{tl} = 0.005', res: fn(phi, 3), ref: '5.5.4.2-2' });
+        L.push({ lhs: 'φM_{n}', sub: fn(phi, 3) + ' × ' + fx(Mn, 0), res: fx(phi * Mn, 0), unit: 'k-ft' });
+        ok = close(c, F.c, 0.003) && close(phi * Mn, p.Mr);
+      } else if (!(F.Ff > 0)) {
         c = F.Aeff * FPU / (F.a1 * fcc * b1 * F.bw + F.kps * F.Aeff * FPU / F.dp);
         L.push({ lhs: 'c', expr: '\\f{A_{ps}f_{pu}}{α_{1}f′_{c}β_{1}b + kA_{ps}f_{pu}/d_{p}}', sub: '\\f{' + fn(F.Aeff, 3) + '×270}{0.85×' + fn(fcc, 2) + '×' + fn(b1, 3) + '×' + fn(F.bw, 2) + ' + 0.28×' + fn(F.Aeff, 3) + '×270/' + fn(F.dp, 2) + '}', res: fn(c, 3), unit: 'in.', ref: '5.6.3.1.1-4' });
       } else {
@@ -2453,6 +2498,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
         L.push({ lhs: 'C_{f}', expr: 'Σα_{1}f′_{c}(b_{j} − b_{w})h_{j}', sub: 'compression flange overhangs above the neutral-axis layer (' + F.case + ')', res: fx(F.Ff, 1), unit: 'k' });
         L.push({ lhs: 'c', expr: '\\f{A_{ps}f_{pu} − C_{f}}{α_{1}f′_{c}β_{1}b_{w} + kA_{ps}f_{pu}/d_{p}}', sub: '\\f{' + fn(F.Aeff, 3) + '×270 − ' + fx(F.Ff, 1) + '}{0.85×' + fn(fcc, 2) + '×' + fn(b1, 3) + '×' + fn(F.bw, 2) + ' + 0.28×' + fn(F.Aeff, 3) + '×270/' + fn(F.dp, 2) + '}', res: fn(c, 3), unit: 'in.', ref: '5.6.3.1.1-3' });
       }
+      if (!F.capped) {
       const fps = FPU * (1 - F.kps * c / F.dp), a = b1 * c;
       L.push({ lhs: 'f_{ps}', expr: 'f_{pu}(1 − k\\f{c}{d_{p}})', sub: '270(1 − 0.28 × \\f{' + fn(c, 3) + '}{' + fn(F.dp, 2) + '})', res: fn(fps, 2), unit: 'ksi', ref: '5.6.3.1.1-1' });
       L.push({ lhs: 'a', expr: 'β_{1}c', sub: fn(b1, 3) + ' × ' + fn(c, 3), res: fn(a, 3), unit: 'in.' });
@@ -2464,6 +2510,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
       L.push({ lhs: 'φ', expr: '0.75 ≤ 0.75 + \\f{0.25(ε_{t} − ε_{cl})}{ε_{tl} − ε_{cl}} ≤ 1.0', sub: 'ε_{cl} = 0.002, ε_{tl} = 0.005', res: fn(phi, 3), ref: '5.5.4.2-2' });
       L.push({ lhs: 'φM_{n}', sub: fn(phi, 3) + ' × ' + fx(Mn, 0), res: fx(phi * Mn, 0), unit: 'k-ft' });
       ok = close(c, F.c, 0.003) && close(phi * Mn, p.Mr);
+      }
       if (!ok) { while (L.length && L[L.length - 1].lhs !== 'd_{p}') L.pop(); L.push({ lhs: 'φM_{n}', sub: F.case + ', c = ' + fn(F.c, 3) + ' in., f_{ps} = ' + fn(F.fps, 2) + ' ksi, φ = ' + fn(F.phi, 3), res: fx(p.Mr, 0), unit: 'k-ft', ref: '5.6.3.2.2' }); }
     }
     return { L, demand: Mu, cap: p.Mr, ok: ok && close(Mu, p.MuP), unit: 'k-ft' };
@@ -3885,7 +3932,7 @@ function lfdNotes() {
     '<b>Analysis.</b> ' + (I ? 'Beam, fillet and slab (DC1) act on the simple-span noncomposite beam; parapets, wearing surface and live load act on the composite girder, continuous over the piers when made continuous (constant stiffness).' : 'Simple span, noncomposite for all loads.') + ' Composite properties use n = E<sub>deck</sub>/E<sub>beam</sub> with E<sub>c</sub> = 33w<sup>1.5</sup>√f′c (8.7.1), w = 150 pcf.',
     '<b>Live load.</b> ' + esc(Lf.vehicle) + ' truck (rear axle spacing 14–30 ft, either direction, one per lane) or lane load (' + f2(0.64 * Lf.scale) + ' k/ft with ' + f1(18 * Lf.scale) + ' k for moment, ' + f1(26 * Lf.scale) + ' k for shear, and a second concentrated load in another span for negative moment, 3.11.3)' + (Lf.military ? ', or the alternate military loading of two 24 k axles 4 ft apart (3.7.4)' : '') + '. Impact I = 50/(L + 125) ≤ 0.30 (3.8.2) with L the span for positive moment, the average of the spans at the nearest pier for negative moment, and the loaded length from the point to the far reaction for shear. Group I: 1.3[D + 1.67(L + I)].',
     '<b>Distribution.</b> ' + (I ? 'Table 3.23.1 for prestressed concrete girders: S/5.5 for two or more lanes (lever rule when S > 14 ft) or S/7.0 for one lane (lever rule when S > 10 ft); exterior beams by the lever rule with the wheel 2 ft from the curb, not less than the interior fraction (3.23.2.3.1.2, 3.23.2.3.1.4). Shear uses the moment fraction, except that an axle at the beam end takes the lever-rule reaction (3.23.1.2). The lane reduction of 3.12.1 is not applied with Table 3.23.1. Current: ' + esc(g.gov) + ', ' + f3(g.wM) + ' wheels = ' + f3(g.M) + ' lanes.' : 'Multi-beam deck, 3.23.4.3: load fraction S/D ≤ 1 of a wheel line with D = (5.75 − 0.5N<sub>L</sub>) + 0.7N<sub>L</sub>(1 − 0.2C)², C = K(W/L) ≤ K; current C = ' + f3(g.C) + ', D = ' + f2(g.D) + ' ft, ' + f3(g.wM) + ' wheels = ' + f3(g.M) + ' lanes.'),
-    '<b>Losses.</b> ' + (R.losses.method === 'lump' ? 'Lump sum 45 ksi (Table 9.16.2.2), with elastic shortening computed for the release stresses.' : '9.16.2.1 for low-relaxation strand: SH = 17 − 0.15RH, ES = (E<sub>s</sub>/E<sub>ci</sub>)f<sub>cir</sub> with E<sub>s</sub> = 28,000 ksi and f<sub>cir</sub> at midspan of the longest beam from the force after elastic shortening (iterated) and the beam weight on its length, CR<sub>c</sub> = 12f<sub>cir</sub> − 7f<sub>cds</sub>, CR<sub>s</sub> = 5 − 0.10ES − 0.05(SH + CR<sub>c</sub>) ksi.') + ' Jacking stress 0.75f′s (9.15.1); the loss at transfer is ES.',
+    '<b>Losses.</b> ' + (R.losses.method === 'lump' ? 'Lump sum 45 ksi (Table 9.16.2.2), with elastic shortening computed for the release stresses.' : '9.16.2.1 for low-relaxation strand: SH = 17 − 0.15RH, ES = (E<sub>s</sub>/E<sub>ci</sub>)f<sub>cir</sub> with E<sub>s</sub> = 28,000 ksi and f<sub>cir</sub> at midspan of each beam from the force after elastic shortening (iterated) and the beam weight on its length, CR<sub>c</sub> = 12f<sub>cir</sub> − 7f<sub>cds</sub>, CR<sub>s</sub> = 5 − 0.10ES − 0.05(SH + CR<sub>c</sub>) ksi.') + ' Jacking stress 0.75f′s (9.15.1); the loss at transfer is ES. Beams of different lengths each get their own losses; the table shows the longest beam.',
     '<b>Release.</b> ' + (Lf.release === 'lift' ? 'At the lifting points.' : 'At transfer, the beam spanning between its ends on the casting bed.') + ' Prestress transferred over 50 strand diameters (9.20.2.4). Limits 0.60f′ci and ' + (Lf.relTension === 'none' ? 'the lesser of 200 psi and 3√f′ci (no bonded reinforcement)' : '7.5√f′ci with bonded reinforcement') + ' (9.15.2.1).',
     '<b>Service.</b> 9.15.2.2 after losses: compression 0.60f′c under all loads, 0.40f′c under prestress and dead load, and 0.40f′c under live load plus half the prestress and dead load, for the beam top and the deck top (deck f′c); tension under the full live load plus impact at the bottom of the beam, ' + (Lf.corrosive ? '3√f′c (severe corrosive exposure)' : '6√f′c') + '. Uncracked sections (9.17.1).',
     '<b>Flexure.</b> 9.17 for bonded strands with f*su = f′s[1 − (γ*/β1)(ρ*f′s/f′c)], γ* = 0.28, ρ* = A*s/bd: rectangular (9-13) when the stress block lies in the ' + (I ? 'deck (deck f′c)' : 'top slab') + ', otherwise flanged (9-14) with b′ = ' + (I ? 'the beam top flange width' : 'both side walls') + '; φ = 1.0 (9.14). Strands not fully developed (ℓd = (f*su − ⅔f<sub>se</sub>)D, twice that for debonded strands, 9.28) are credited in proportion to their stress. Maximum steel by the 0.36β1 index (9.18.1); minimum steel φMn ≥ 1.2M*cr, waived at 1.33Mu (9.18.2).' + (R.cont ? ' Negative moment: deck reinforcement with the beam bottom flange in compression at the girder f′c (9.7.2.3), φ = 0.90; minimum 1.2M<sub>cr</sub> on the deck concrete (8.17.1); crack control z = ' + Lf.z + ' k/in. (8.16.8.4)' + (Lf.rebarFatigue ? ' and reinforcement fatigue 21 − 0.33f<sub>min</sub> + 8(r/h), r/h = 0.3 (8.16.8.3)' : '') + '.' : ''),
@@ -3942,7 +3989,7 @@ function renderMethod() {
     '<b>Analysis.</b> Beam, fillet and slab (DC1) act on the simple-span noncomposite beam between bearings. DC2, DW and HL-93 act on the composite girder, continuous over the piers when made continuous (constant stiffness, spans to CL pier). IDOT standard continuity details satisfy 5.12.3.3, so restraint moments are not computed.',
     '<b>HL-93.</b> Design truck (14–30 ft rear axle spacing) or tandem plus 0.64 k/ft lane, IM 33%; 90% of two trucks 50 ft apart plus lane for negative moment between contraflexure points and at piers (3.6.1.3.1). Fatigue truck with 30 ft rear spacing and IM 15%; Fatigue I load factor 1.75. With the Illinois Tollway option, the IL-120 truck (12, 24, 24, 20, 20, 20 k at 10, 4, 22, 4, 4 ft; Structure Design Manual 5.11) is a further design vehicle with the lane, IM, the 90% two-truck case and deflection; the larger effect governs, the fatigue truck is unchanged, and the load rating stays HL-93.',
     '<b>Distribution.</b> Table 4.6.2.2.2b-1 with K<sub>g</sub> = n(I + Ae<sub>g</sub>²), n = E<sub>beam</sub>/E<sub>deck</sub>, fillet excluded; no moment skew reduction (BM 3.1.12); shear skew correction from Table 4.6.2.2.3c-1. Negative moment near piers uses the average of the adjacent spans. Typical bridges use the interior factors for all beams; atypical bridges use the governing exterior factor (lever rule with m = 1.0). Fatigue uses the one-lane factor divided by 1.2.',
-    '<b>Losses.</b> Elastic shortening only, iterated from F<sub>t</sub> = 0.9F<sub>i</sub> at midspan with the beam weight on the full beam length; no elastic gains. Long-term losses by the approximate method (5.9.3.3) with H = 70%.',
+    '<b>Losses.</b> Elastic shortening only, iterated from F<sub>t</sub> = 0.9F<sub>i</sub> at midspan with the beam weight on the full beam length (each beam on its own length); no elastic gains. Long-term losses by the approximate method (5.9.3.3) with H = 70%.',
     '<b>Release.</b> IDOT checks the lifting condition only: lifting points from BM Fig. 3.4.6-1 or Tables 3.4.6-3/4 (or entered), prestress ramped over 60d<sub>b</sub>.',
     '<b>Service and fatigue.</b> Service I compression (0.60f′c all loads, 0.45f′c permanent), Service III tension 0.19√f′c with 0.8LL, Fatigue I compression 0.40f′c with half the permanent stresses. Bottom-flange compression near piers uses the cracked composite section one transfer length from the pier end.',
     '<b>Flexure.</b> Strand stress from 5.6.3.1.1 with the strands developed per 5.9.4.3.2 at each location; by default only strands below mid-depth are credited — a conservative simplification, since strands in the compression zone still carry tension from prestress (strain compatibility gives more) — or “All strands” to reproduce the design-guide examples (κ = 1.6 bonded, 2.0 debonded); deck and top flange as a flanged compression zone with the top flange transformed to deck concrete (DG 3.4). Negative moment: deck steel with the bottom flange simplified per DG 3.4 Fig. 3, γ<sub>3</sub> = 0.75 for A706 in M<sub>cr</sub>.',
@@ -3951,7 +3998,7 @@ function renderMethod() {
   ] : [
     '<b>Analysis.</b> Simple span, noncomposite for all loads even with a concrete overlay (DG 3.5). Beam weight is the voided section plus tie diaphragms as point loads (L/25 − 1 ties, at least one, rounded up); solid end blocks are not included in moments. Railing is spread over three beams; shear keys from BM Table 3.5.4-1.',
     '<b>Distribution.</b> g = S/D for all lanes with D = 11.5 − N<sub>L</sub> + 1.4N<sub>L</sub>(1 − 0.2C)² and C = K(W/L) ≤ K (Table 4.6.2.2.2b-1, section g); no exterior or skew factors. Fatigue uses g/1.2.',
-    '<b>Losses.</b> Elastic shortening at midspan with the net beam and tie weight; approximate long-term losses, plus the DG 3.5 correction (2.5–4.5 ksi by depth) when there is no concrete wearing surface.',
+    '<b>Losses.</b> Elastic shortening at midspan of each beam with the net beam and tie weight; approximate long-term losses, plus the DG 3.5 correction (2.5–4.5 ksi by depth) when there is no concrete wearing surface.',
     '<b>Release.</b> Storage on temporary supports 3 ft from the ends governs (DG 3.5): solid-section cantilevers and the net section between supports.',
     '<b>Service, fatigue, flexure.</b> As for I-beams on the noncomposite section; b = beam width, h<sub>f</sub> = top slab thickness, b<sub>w</sub> = both side walls. Shear (general procedure, b<sub>v</sub> = both side walls, straight strands) is checked and rated only when the base-sheet shear reinforcement is entered; otherwise the rating is labelled partial (BM 3.5.5).',
     '<b>Rating.</b> HL-93 LRFR: Strength I flexure, Strength I shear (when reinforcement is entered) and Service III tension.',
