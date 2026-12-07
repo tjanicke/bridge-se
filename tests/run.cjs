@@ -795,6 +795,36 @@ guard('Audit batch 2: steel', () => {
     is('calculation book: summary and full book are PDFs', /^%PDF-1\.4/.test(sm) && /%%EOF\s*$/.test(sm) && /^%PDF-1\.4/.test(fb), true);
     is('calculation book: the full book is longer than the summary (pages)', pages(fb) > pages(sm) && pages(sm) >= 2, true);
   } catch (err) { is('calculation book', err.message, 'no error'); } })();
+  // audit batch 3 (December 2026): Companion imports are checked whole (units, columns, numbers), conflicts held out,
+  // incomplete cases and sign reversals reported
+  await (async () => { try {
+    const G = load('steel-2d-grillage').G2D, C = load('csi-companion').CSC, k = 'DC1_STEEL';
+    const cut = { t: [1, 0], g: 'G1', label: 'mid', dj: 'J', zNA: 0, joints: { a: [0, 0, -1], b: [0, 0, 2] }, segs: [{ kind: 'v', a: 'a', b: 'b', areas: ['A'] }] };
+    const map = { frames: [{ name: 'F' }, { name: 'F2' }], bearings: [{ joint: 'J' }, { joint: 'J2' }], models: [{ which: 'steel', el: {}, cuts: [cut], cases: [k, 'DW'] }], grid: {} };
+    for (const c of [k, 'DW']) map.grid[c] = { frames: { F: 10, F2: 10 }, reac: { J: 5, J2: 5 }, M: {}, w: {} };
+    const T = (name, f, u, rows) => ({ name: name.slice(0, 20), rows: [['TABLE:  ' + name], f, u, ...rows] }), wb = s => G.xlsxSheets(s);
+    const fail = async (D, sheets, p) => { try { await C.addWorkbook(D, map, await wb(sheets), 'x.xlsx', p); return ''; } catch (e) { return e.message; } };
+    let D = C.newData();
+    await C.addWorkbook(D, map, await wb([T('Joint Displacements', ['Joint', 'OutputCase', 'U3'], ['Text', 'Text', 'in'], [['J', k, -1]]), T('Joint Reactions', ['Joint', 'OutputCase', 'F3'], ['Text', 'Text', 'KN'], [['J', k, 100], ['J2', k, 100]])]), 'u.xlsx');
+    let K = C.compare(map, D);
+    near('companion units: a 1 in. deflection read in inches stays 1 in.', K.byCase[k].cuts[0].wc, 1, 1e-9, 'audit S08: was 12');
+    near('companion units: 100 kN reads as 22.48 kip', K.byCase[k].reac[0].csi, 100 / 4.4482216, 1e-6, 'audit 03-2');
+    D = C.newData();
+    is('companion: a #VALUE! cell rejects the workbook', /not numbers: Joint Reactions, row 5: F3 "#VALUE!"/.test(await fail(D, [T('Joint Reactions', ['Joint', 'OutputCase', 'F3'], ['Text', 'Text', 'Kip'], [['J', 'D', 100], ['Z', 'E', '#VALUE!']])])), true);
+    is('companion: and leaves nothing of it behind', D.reac.size + D.files.length + D.cases.size, 0);
+    is('companion: a unit it does not read rejects the workbook', /not a unit this page reads/.test(await fail(D, [T('Joint Reactions', ['Joint', 'OutputCase', 'F3'], ['Text', 'Text', 'kN-m'], [['J', 'D', 100]])])), true);
+    is('companion: a table without OutputCase is rejected', /no OutputCase column/.test(await fail(D, [T('Joint Reactions', ['Joint', 'F3'], ['Text', 'Kip'], [['J', 100]])])), true);
+    let once = true; await fail(D, [T('Joint Reactions', ['Joint', 'OutputCase', 'F3'], ['Text', 'Text', 'Kip'], [['J', 'D', 50]])], () => { if (once) { once = false; throw new Error('stop'); } });
+    is('companion: a read that fails part way keeps nothing', D.reac.size, 0);
+    D = C.newData(); for (const v of [100, 200]) await C.addWorkbook(D, map, await wb([T('Joint Reactions', ['Joint', 'OutputCase', 'F3'], ['Text', 'Text', 'Kip'], [['J', k, v], ['J2', k, v]])]), 'c' + v + '.xlsx');
+    K = C.compare(map, D); is('companion: two workbooks with different results hold the case out', K.cases[0].conflict && !K.cases[0].have && D.conflicts.length === 2, true);
+    D = C.newData(); await C.addWorkbook(D, map, await wb([T('Element Forces - Frames', ['Frame', 'OutputCase', 'P'], ['Text', 'Text', 'Kip'], [['F', k, 10], ['F2', k, 10], ['F', 'DW', 5]])]), 'f.xlsx');
+    K = C.compare(map, D); is('companion: no factored dead load while a member force is missing (not zero)', K.comb === null && K.deadMissing.join() === 'DW', true);
+    D = C.newData(); await C.addWorkbook(D, map, await wb([T('Element Forces - Frames', ['Frame', 'OutputCase', 'P'], ['Text', 'Text', 'Kip'], [['F', k, -20], ['F2', k, 10]])]), 'r.xlsx');
+    K = C.compare(map, D); is('companion: a force reversed in sign is counted apart, not in the ratio', K.cases[0].rev === 1 && K.cases[0].med === 1, true);
+    D = C.newData(); await C.addWorkbook(D, map, await wb([T('Joint Reactions', ['Joint', 'OutputCase', 'F3'], ['Text', 'Text', 'Kip'], [['J', k, 5]])]), 'p.xlsx');
+    is('companion: ΣR is not shown from part of the bearings', C.compare(map, D).cases[0].Rc, null);
+  } catch (err) { is('Audit batch 3: Companion', err.message, 'no error'); } })();
   console.log('\n' + pass + ' passed, ' + fail + ' failed');
   process.exit(fail ? 1 : 0);
 })();

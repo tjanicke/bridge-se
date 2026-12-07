@@ -207,8 +207,8 @@ label.f input.t{width:100%}
             <li><i>Analysis Results › Element Output › Frame Output</i>: <b>Element Forces - Frames</b>;</li>
             <li><i>Analysis Results › Element Output › Area Output</i>: <b>Element Forces - Area Shells</b> (for the girder moments; large, and optional).</li>
           </ul></li>
-        <li><b>Export them to Excel</b> from the table window (<i>File › Export All Tables › To Excel</i>) and save the workbook. One workbook per model, or several, both work: tables are found by name.</li>
-        <li><b>Drop the map and the workbooks here.</b> Check the overview (the reaction totals must agree: they check the loads), then download the summary or the full book.</li>
+        <li><b>Export them to Excel</b> from the table window (<i>File › Export All Tables › To Excel</i>) and save the workbook. One workbook per model, or several, both work: tables are found by name. Units are read from each table and converted (kip, kN, lb or N; kip/ft, kip/in. or kN/m; ft, in., m or mm); a table in other units, a missing column or a cell that is not a number stops that workbook, and nothing from it is kept.</li>
+        <li><b>Drop the map and the workbooks here.</b> Check the overview: the reaction totals must agree (they check the total load, not each bearing), every case should be complete, and members whose forces reverse sign are listed apart. A result that differs between two workbooks holds that case out until you reset. Then download the summary or the full book.</li>
       </ol>
       <p class="hint">The shell table only needs the girder shells at the tenth points, but exporting it whole is fine: the page keeps what it needs. The truck cases (on a pedestrian bridge, the H5 or H10 maintenance vehicle, and PED_90PSF, 90 psf between the railings on every span) are test loads, not design envelopes; the design envelopes stay in the grillage.</p>
     </div></details>
@@ -1176,25 +1176,48 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
   }
 
   // ---------- collecting the results the map asks for ----------
-  function newData() { return { frames: new Map(), reac: new Map(), disp: new Map(), shells: new Map(), cases: new Set(), version: '', files: [] }; }
+  function newData() { return { frames: new Map(), reac: new Map(), disp: new Map(), shells: new Map(), cases: new Set(), version: '', files: [], conflicts: [], conflictCases: new Set() }; }
+  // units the tables may carry, to kip, kip/ft and ft; anything else is refused rather than read as kip and feet
+  const UNIT = {
+    F: { kip: 1, kips: 1, k: 1, kn: 1 / 4.4482216, lb: 0.001, lbf: 0.001, n: 1 / 4448.2216 },
+    FL: { 'kip/ft': 1, 'k/ft': 1, 'kip/in': 12, 'k/in': 12, 'kn/m': 1 / 14.593903, 'n/mm': 1 / 14.593903, 'lb/ft': 0.001, 'lb/in': 0.012 },
+    L: { ft: 1, in: 1 / 12, m: 3.2808399, mm: 0.0032808399, cm: 0.032808399 },
+  };
+  const unitOf = (kind, u) => { const k = String(u == null ? '' : u).trim().toLowerCase().replace(/\s+/g, ''); return Object.prototype.hasOwnProperty.call(UNIT[kind], k) ? UNIT[kind][k] : null; };
+  // a cell as a number: blank, text and error cells (#VALUE!) are not numbers (NaN), never zero
+  const numOf = v => (typeof v === 'number' ? v : v == null || String(v).trim() === '' ? NaN : Number(String(v).trim()));
+  // each workbook is read into its own set and checked whole (required columns, units, every value a number) before any
+  // of it joins the comparison: a workbook that fails leaves nothing behind. A result already read from another workbook
+  // with a different value is a conflict: the case is held out of the comparison until the files are reset
   async function addWorkbook(D, map, bytes, name, onProgress) {
     const fr = new Set(map.frames.map(f => f.name)), dj = new Set(), areas = new Set();
     map.models.forEach(m => m.cuts.forEach(c => { dj.add(c.dj); c.segs.forEach(s => s.areas.forEach(a => areas.add(a))); }));
+    const S = newData(), errs = [], bad = [];
     const col = (f, n) => f.indexOf(n);
-    const put = (M, k, c, v) => { let o = M.get(k); if (!o) { o = {}; M.set(k, o); } if (!(c in o)) o[c] = v; };
+    const put = (M, k, c, v) => { let o = M.get(k); if (!o) { o = {}; M.set(k, o); } if (!(c in o)) o[c] = v; }; // repeated stations: the first
+    const need = (t, names) => { const miss = names.filter(n => col(t.fields, n) < 0); if (miss.length) { errs.push(t.table + ': no ' + miss.join(', ') + ' column'); return false; } return true; };
+    const fac = (t, kind, fld, what) => { const u = t.units[col(t.fields, fld)], k = unitOf(kind, u); if (k == null) errs.push(t.table + ': ' + fld + ' in "' + (u == null ? '' : u) + '" is not a unit this page reads (' + what + ')'); return k; };
+    const cell = (t, row, fld, v) => { const x = numOf(v); if (!Number.isFinite(x) && bad.length < 50) bad.push(t.table + ', row ' + row + ': ' + fld + ' "' + (v == null ? '' : v) + '"'); return x; };
     const res = await readTables(bytes, t => {
-      const f = t.fields;
-      if (t.table === 'Program Control') { const iV = col(f, 'Version'), iN = col(f, 'ProgramName'); return r => { D.version = (r[iN] || 'CSiBridge') + ' ' + (r[iV] || ''); }; }
-      if (t.table === 'Element Forces - Frames') { const iF = col(f, 'Frame'), iC = col(f, 'OutputCase'), iP = col(f, 'P'); if (iF < 0 || iP < 0) return null;
-        return r => { const k = String(r[iF]); if (!fr.has(k)) return; D.cases.add(r[iC]); put(D.frames, k, r[iC], +r[iP]); }; }
-      if (t.table === 'Joint Reactions') { const iJ = col(f, 'Joint'), iC = col(f, 'OutputCase'), i3 = col(f, 'F3'); if (iJ < 0 || i3 < 0) return null;
-        return r => { D.cases.add(r[iC]); put(D.reac, String(r[iJ]), r[iC], +r[i3]); }; }
-      if (t.table === 'Joint Displacements') { const iJ = col(f, 'Joint'), iC = col(f, 'OutputCase'), i3 = col(f, 'U3'); if (iJ < 0 || i3 < 0) return null;
-        return r => { const k = String(r[iJ]); if (!dj.has(k)) return; D.cases.add(r[iC]); put(D.disp, k, r[iC], +r[i3]); }; }
-      if (t.table === 'Element Forces - Area Shells') { const iA = col(f, 'Area'), iJ = col(f, 'Joint'), iC = col(f, 'OutputCase'), a = col(f, 'F11'), b = col(f, 'F22'), c = col(f, 'F12'); if (iA < 0 || a < 0) return null;
-        return r => { const k = String(r[iA]); if (!areas.has(k)) return; D.cases.add(r[iC]); put(D.shells, k + '|' + r[iJ], r[iC], [+r[a], +r[b], +r[c]]); }; }
+      const f = t.fields; let row = 3;
+      if (t.table === 'Program Control') { const iV = col(f, 'Version'), iN = col(f, 'ProgramName'); return r => { S.version = (r[iN] || 'CSiBridge') + ' ' + (r[iV] || ''); }; }
+      if (t.table === 'Element Forces - Frames') { if (!need(t, ['Frame', 'OutputCase', 'P'])) return null; const iF = col(f, 'Frame'), iC = col(f, 'OutputCase'), iP = col(f, 'P'), k = fac(t, 'F', 'P', 'kip, kN, lb or N'); if (k == null) return null;
+        return r => { row++; const key = String(r[iF]); if (!fr.has(key)) return; const v = cell(t, row, 'P', r[iP]); if (!Number.isFinite(v)) return; S.cases.add(r[iC]); put(S.frames, key, r[iC], v * k); }; }
+      if (t.table === 'Joint Reactions') { if (!need(t, ['Joint', 'OutputCase', 'F3'])) return null; const iJ = col(f, 'Joint'), iC = col(f, 'OutputCase'), i3 = col(f, 'F3'), k = fac(t, 'F', 'F3', 'kip, kN, lb or N'); if (k == null) return null;
+        return r => { row++; const v = cell(t, row, 'F3', r[i3]); if (!Number.isFinite(v)) return; S.cases.add(r[iC]); put(S.reac, String(r[iJ]), r[iC], v * k); }; }
+      if (t.table === 'Joint Displacements') { if (!need(t, ['Joint', 'OutputCase', 'U3'])) return null; const iJ = col(f, 'Joint'), iC = col(f, 'OutputCase'), i3 = col(f, 'U3'), k = fac(t, 'L', 'U3', 'ft, in., m, cm or mm'); if (k == null) return null;
+        return r => { row++; const key = String(r[iJ]); if (!dj.has(key)) return; const v = cell(t, row, 'U3', r[i3]); if (!Number.isFinite(v)) return; S.cases.add(r[iC]); put(S.disp, key, r[iC], v * k); }; }
+      if (t.table === 'Element Forces - Area Shells') { if (!need(t, ['Area', 'Joint', 'OutputCase', 'F11', 'F22', 'F12'])) return null;
+        const iA = col(f, 'Area'), iJ = col(f, 'Joint'), iC = col(f, 'OutputCase'), ix = ['F11', 'F22', 'F12'].map(n => col(f, n)), ks = ['F11', 'F22', 'F12'].map(n => fac(t, 'FL', n, 'kip/ft, kip/in., kN/m or lb/ft')); if (ks.some(k => k == null)) return null;
+        return r => { row++; const key = String(r[iA]); if (!areas.has(key)) return; const v = ix.map((i, j) => cell(t, row, ['F11', 'F22', 'F12'][j], r[i])); if (!v.every(Number.isFinite)) return; S.cases.add(r[iC]); put(S.shells, key + '|' + r[iJ], r[iC], v.map((x, j) => x * ks[j])); }; }
       return null;
     }, onProgress);
+    if (errs.length || bad.length) throw new Error([...errs, ...(bad.length ? ['cells that are not numbers: ' + bad.slice(0, 3).join('; ') + (bad.length > 3 ? ' and more' : '')] : [])].join('. '));
+    // merge: values already read from another workbook stay; a different value is a conflict
+    const same = (a, b) => (Array.isArray(a) ? a.every((x, i) => same(x, b[i])) : Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(a), Math.abs(b)));
+    ['frames', 'reac', 'disp', 'shells'].forEach(kind => S[kind].forEach((o, key) => { let d = D[kind].get(key); if (!d) { d = {}; D[kind].set(key, d); }
+      Object.keys(o).forEach(c => { if (!(c in d)) d[c] = o[c]; else if (!same(d[c], o[c])) { if (D.conflicts.length < 200) D.conflicts.push({ kind, key, case: c, was: d[c], now: o[c], file: name }); D.conflictCases.add(c); } }); }));
+    S.cases.forEach(c => D.cases.add(c)); if (S.version) D.version = S.version;
     D.files.push({ name, tables: res.found });
     return res.found;
   }
@@ -1205,43 +1228,52 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
   // turned from their global x-y axes onto the girder's tangent t. Each edge's force per length is linear between its joints
   // (the average of the shells either side at each joint), and so is its height
   function cutForces(D, cut, cs) {
-    const [tx, ty] = cut.t; let M = 0, N = 0, missing = 0;
+    const [tx, ty] = cut.t; let M = 0, N = 0, missing = 0, oneSided = 0;
     cut.segs.forEach(s => {
-      const at = j => { const v = []; s.areas.forEach(a => { const o = D.shells.get(a + '|' + j); const q = o && o[cs]; if (q) v.push(s.kind === 'v' ? q[0] : q[0] * tx * tx + q[1] * ty * ty + 2 * q[2] * tx * ty); }); return v.length ? v.reduce((p, x) => p + x, 0) / v.length : null; };
+      const at = j => { const v = []; s.areas.forEach(a => { const o = D.shells.get(a + '|' + j); const q = o && o[cs]; if (q) v.push(s.kind === 'v' ? q[0] : q[0] * tx * tx + q[1] * ty * ty + 2 * q[2] * tx * ty); }); if (v.length && v.length < s.areas.length) oneSided++; return v.length ? v.reduce((p, x) => p + x, 0) / v.length : null; };
       const Fa = at(s.a), Fb = at(s.b); if (Fa == null || Fb == null) { missing++; return; }
       const Pa = cut.joints[s.a], Pb = cut.joints[s.b], L = Math.hypot(Pb[0] - Pa[0], Pb[1] - Pa[1], Pb[2] - Pa[2]), za = Pa[2] - cut.zNA, zb = Pb[2] - cut.zNA;
       M -= L * (Fa * (2 * za + zb) + Fb * (za + 2 * zb)) / 6; N += L * (Fa + Fb) / 2;
     });
-    return missing ? { M: null, N: null, missing } : { M, N, missing: 0 };
+    return missing ? { M: null, N: null, missing, oneSided } : { M, N, missing: 0, oneSided }; // oneSided: joints with the shell on one side only
   }
   const DEAD = { DC1_STEEL: 1.25, DC1_DECK: 1.25, DC2: 1.25, DW: 1.5, EL_FIT: 1.0 };
   function compare(map, D) {
     const cases = [], byCase = {};
-    map.models.forEach(m => m.cases.forEach(c => { if (!map.grid[c]) return; cases.push({ name: c, model: m.which, have: D.cases.has(c), mod: m }); }));
+    const conf = D.conflictCases || new Set();
+    map.models.forEach(m => m.cases.forEach(c => { if (!map.grid[c]) return; cases.push({ name: c, model: m.which, have: D.cases.has(c) && !conf.has(c), conflict: conf.has(c), mod: m }); }));
     cases.forEach(cc => {
-      const g = map.grid[cc.name], m = cc.mod, o = { name: cc.name, model: cc.model, how: g.how, have: cc.have, frames: [], reac: [], cuts: [] };
+      const g = map.grid[cc.name], m = cc.mod, o = { name: cc.name, model: cc.model, how: g.how, have: cc.have, conflict: cc.conflict, frames: [], reac: [], cuts: [] };
       map.frames.forEach(f => { const v = D.frames.get(f.name), p = v && v[cc.name]; const el = cc.name === 'EL_FIT' ? (m.el[f.name] || 0) : 0;
         o.frames.push({ f, csi: p == null ? null : p - el, grid: g.frames[f.name] == null ? null : g.frames[f.name] }); });
       map.bearings.forEach(b => { const v = D.reac.get(b.joint); o.reac.push({ b, csi: v && v[cc.name] != null ? v[cc.name] : null, grid: g.reac[b.joint] }); });
       m.cuts.forEach(c => { const k = c.g + '|' + c.label, cf = cutForces(D, c, cc.name), d = D.disp.get(c.dj);
-        o.cuts.push({ c, Mc: cf.M, Nc: cf.N, Mg: g.M[k], wc: d && d[cc.name] != null ? -d[cc.name] * 12 : null, wg: g.w[k] == null ? null : -g.w[k] }); });
+        o.cuts.push({ c, Mc: cf.M, Nc: cf.N, oneSided: cf.oneSided, Mg: g.M[k], wc: d && d[cc.name] != null ? -d[cc.name] * 12 : null, wg: g.w[k] == null ? null : -g.w[k] }); });
       byCase[cc.name] = o;
     });
     // summary line per case
     const sum = c => {
       const fr = c.frames.filter(x => x.csi != null && x.grid != null), mx = k => fr.reduce((a, x) => (!a || Math.abs(x[k]) > Math.abs(a[k]) ? x : a), null);
-      const fc = mx('csi'), fg = mx('grid'), big = fg ? fr.filter(x => Math.abs(x.grid) >= 0.3 * Math.abs(fg.grid) && Math.abs(x.grid) > 0.05).map(x => x.csi / x.grid).sort((a, b) => a - b) : [];
+      // the ratio of magnitudes is taken only where the two agree in sign; a member whose force reverses (tension in one,
+      // compression in the other) is counted apart, as a ratio below zero says nothing about conservatism
+      const fc = mx('csi'), fg = mx('grid'), larger = fg ? fr.filter(x => Math.abs(x.grid) >= 0.3 * Math.abs(fg.grid) && Math.abs(x.grid) > 0.05) : [];
+      const rev = larger.filter(x => x.csi * x.grid < 0 && Math.abs(x.csi) > 0.05), big = larger.filter(x => !rev.includes(x)).map(x => x.csi / x.grid).sort((a, b) => a - b);
       const rc = c.reac.filter(x => x.csi != null), cu = c.cuts.filter(x => x.Mc != null), cw = c.cuts.filter(x => x.wc != null);
       const top = (L, k) => L.reduce((a, x) => (!a || Math.abs(x[k]) > Math.abs(a[k]) ? x : a), null);
-      return { name: c.name, model: c.model, have: c.have, nFr: fr.length, Rc: rc.length ? rc.reduce((s, x) => s + x.csi, 0) : null, Rg: c.reac.reduce((s, x) => s + (x.grid || 0), 0),
+      // ΣR only when every bearing has a reaction: a partial sum is not a load check
+      return { name: c.name, model: c.model, have: c.have, conflict: c.conflict, nFr: fr.length, nFrAll: c.frames.length, nR: rc.length, nRAll: c.reac.length, rev: rev.length, revMembers: rev.map(x => x.f.name),
+        oneSided: c.cuts.filter(x => x.oneSided).length,
+        Rc: rc.length && rc.length === c.reac.length ? rc.reduce((s, x) => s + x.csi, 0) : null, Rg: c.reac.reduce((s, x) => s + (x.grid || 0), 0),
         fc, fg, med: big.length ? big[Math.floor(big.length / 2)] : null, lo: big.length ? big[0] : null, hi: big.length ? big[big.length - 1] : null,
         Mc: top(cu, 'Mc'), Mg: top(c.cuts, 'Mg'), nCut: cu.length, wc: top(cw, 'wc'), wg: top(c.cuts, 'wg'), nW: cw.length };
     };
     const S = cases.map(c => sum(byCase[c.name]));
-    // the dead load, factored as in Strength I (1.25 DC, 1.50 DW, 1.0 EL): member forces from each, where every dead case was read
-    const dead = Object.keys(DEAD).filter(k => byCase[k]), deadOk = dead.length && dead.every(k => byCase[k].have);
+    // the dead load, factored as in Strength I (1.25 DC, 1.50 DW, 1.0 EL): member forces from each, only when every dead case
+    // was read for every member (a missing force is unknown, not zero)
+    const dead = Object.keys(DEAD).filter(k => byCase[k]), deadOk = dead.length && dead.every(k => byCase[k].have && byCase[k].frames.every(x => x.csi != null && x.grid != null));
     const comb = deadOk ? map.frames.map((f, i) => { let c = 0, g = 0; dead.forEach(k => { const x = byCase[k].frames[i]; c += DEAD[k] * (x.csi || 0); g += DEAD[k] * (x.grid || 0); }); return { f, csi: c, grid: g }; }) : null;
-    return { cases: S, byCase, comb, dead };
+    const deadMissing = dead.length && !deadOk ? dead.filter(k => !byCase[k].have || byCase[k].frames.some(x => x.csi == null)) : [];
+    return { cases: S, byCase, comb, dead, deadMissing, conflicts: (D.conflicts || []).slice() };
   }
 
   // ---------- the PDF ----------
@@ -1273,14 +1305,19 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     Fl.h2('Overview by case');
     Fl.table([{ h: 'Case', w: 1.9 }, { h: 'Model', w: 0.7 }, { h: 'ΣR CSi / grid, kip', w: 1.35, a: 'r' }, { h: 'Largest member CSi / grid, kip', w: 1.55, a: 'r' }, { h: 'CSi ÷ grid, larger members (median, range)', w: 1.6, a: 'r' }, { h: 'Largest M CSi / grid, k-ft', w: 1.45, a: 'r' }, { h: 'Largest Δ CSi / grid, in.', w: 1.25, a: 'r' }],
       C.cases.map(s => [{ t: s.name, f: 'B' }, s.model === 'steel' ? 'steel' : s.model === 'long' ? '3n' : 'n',
-        s.have ? fx(s.Rc, 1) + ' / ' + fx(s.Rg, 1) : { t: 'not read', color: [0.62, 0.40, 0.04] },
+        s.have ? (s.Rc != null ? fx(s.Rc, 1) + ' / ' + fx(s.Rg, 1) : { t: s.nR + ' of ' + s.nRAll + ' bearings', color: [0.62, 0.40, 0.04] }) : { t: s.conflict ? 'conflicting files' : 'not read', color: [0.62, 0.40, 0.04] },
         s.fc ? fx(s.fc.csi, 1) + ' / ' + fx(s.fg.grid, 1) : '—', s.med != null ? fx(s.med, 2) + ' (' + fx(s.lo, 2) + ' to ' + fx(s.hi, 2) + ')' : '—',
         s.Mc ? fx(s.Mc.Mc, 0) + ' / ' + fx(s.Mg.Mg, 0) : s.Mg ? '— / ' + fx(s.Mg.Mg, 0) : '—', s.wc ? fx(s.wc.wc, 2) + ' / ' + fx(s.wg.wg, 2) : '—']), { size: 7.2 });
     const noShell = C.cases.filter(s => s.have && !s.nCut).length;
     if (noShell) Fl.para('Girder moments need the Element Forces - Area Shells table for every shell at the cuts; ' + noShell + ' case' + (noShell > 1 ? 's have' : ' has') + ' none, so only the grid’s moment is shown there.', { size: 7.6, color: [0.62, 0.40, 0.04] });
-    Fl.para('ΣR checks the loads: the two models carry the same total. Members larger than 30% of the case’s largest grid force are in the ratio; a ratio under 1 means the grid is conservative for that member.', { size: 7.4, color: Fl.pal.mute });
+    Fl.para('ΣR checks the loads: the two models carry the same total. It is shown only when every bearing has a reaction, and it does not check each bearing or member. Members larger than 30% of the case’s largest grid force and of the same sign in both models are in the ratio; a ratio under 1 means the grid force is the larger for that member.', { size: 7.4, color: Fl.pal.mute });
+    { const rv = C.cases.filter(s => s.have && s.rev), pt = C.cases.filter(s => s.have && s.nFr < s.nFrAll), cf = C.cases.filter(s => s.conflict);
+      if (rv.length) Fl.para('Forces reverse sign between the models (left out of the ratio): ' + rv.map(s => s.name + ': ' + s.revMembers.slice(0, 6).join(', ') + (s.revMembers.length > 6 ? ' and ' + (s.revMembers.length - 6) + ' more' : '')).join('; ') + '.', { size: 7.6, color: [0.70, 0.12, 0.10] });
+      if (pt.length) Fl.para('Members without a CSiBridge force: ' + pt.map(s => s.name + ' (' + (s.nFrAll - s.nFr) + ' of ' + s.nFrAll + ')').join(', ') + '.', { size: 7.6, color: [0.62, 0.40, 0.04] });
+      if (cf.length) Fl.para('Held out, the workbooks give different results: ' + cf.map(s => s.name).join(', ') + '.', { size: 7.6, color: [0.70, 0.12, 0.10] }); }
 
     // dead load factored
+    if (!C.comb && C.deadMissing && C.deadMissing.length) Fl.para('The factored dead load is not shown: ' + C.deadMissing.join(', ') + ' do not have a CSiBridge force for every member.', { size: 7.6, color: [0.62, 0.40, 0.04] });
     if (C.comb) {
       Fl.h2('Cross-frame members: dead load, Strength I factors');
       Fl.para('1.25 (DC1 steel + DC1 deck + DC2) + 1.50 DW' + (C.dead.includes('EL_FIT') ? ' + 1.0 EL' : '') + ', kip. Governing member of each group by its CSiBridge force, and the largest by the grid.', { size: 7.8, color: Fl.pal.mute });
@@ -1374,13 +1411,18 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     const got = R.cases.filter(s => s.have).length;
     $('#ovStatus').textContent = got + ' of ' + R.cases.length + ' cases read' + (D.version ? ' · ' + D.version : '');
     $('#ovTbl').innerHTML = '<thead><tr><th class="l">Case</th><th class="l">Model</th><th>ΣR CSi</th><th>ΣR grid</th><th>Largest member CSi</th><th>grid</th><th>CSi ÷ grid (median)</th><th>range</th><th>Largest M CSi</th><th>grid</th><th>Largest Δ CSi</th><th>grid</th></tr></thead><tbody>'
-      + R.cases.map(s => `<tr><td class="l"><b>${esc(s.name)}</b></td><td class="l">${s.model === 'steel' ? 'steel' : s.model === 'long' ? '3n' : 'n'}</td>${s.have ? `<td>${fx(s.Rc)}</td>` : '<td class="l"><span class="status">not read</span></td>'}<td>${fx(s.Rg)}</td>
+      + R.cases.map(s => `<tr><td class="l"><b>${esc(s.name)}</b></td><td class="l">${s.model === 'steel' ? 'steel' : s.model === 'long' ? '3n' : 'n'}</td>${s.have ? (s.Rc != null ? `<td>${fx(s.Rc)}</td>` : `<td class="l"><span class="status">${s.nR} of ${s.nRAll} bearings</span></td>`) : `<td class="l"><span class="status">${s.conflict ? 'conflicting files' : 'not read'}</span></td>`}<td>${fx(s.Rg)}</td>
         <td>${s.fc ? fx(s.fc.csi, 2) : '—'}</td><td>${s.fg ? fx(s.fg.grid, 2) : '—'}</td><td>${s.med != null ? fx(s.med, 2) : '—'}</td><td>${s.med != null ? fx(s.lo, 2) + ' to ' + fx(s.hi, 2) : '—'}</td>
         <td>${s.Mc ? fx(s.Mc.Mc, 0) : '—'}</td><td>${s.Mg ? fx(s.Mg.Mg, 0) : '—'}</td><td>${s.wc ? fx(s.wc.wc, 2) : '—'}</td><td>${s.wg ? fx(s.wg.wg, 2) : '—'}</td></tr>`).join('') + '</tbody>';
     const bad = R.cases.filter(s => s.have && s.Rc != null && Math.abs(s.Rc - s.Rg) > 0.01 * Math.max(1, Math.abs(s.Rg)));
-    $('#ovNote').innerHTML = (bad.length ? `<b style="color:var(--bad)">The reaction totals differ in ${bad.map(s => esc(s.name)).join(', ')}: the loads do not match, so check that these results come from this bridge's workbooks.</b> ` : '')
-      + 'kip, kip-ft and in. (deflection downward positive). ΣR checks the loads. Members larger than 30% of the case’s largest grid force are in the ratio; under 1 means the grid is conservative. Grid member forces are the grid analysis’s own, before the design additions in the grillage’s cross-frame table (the EL band and the deck strain on skewed top chords).';
-    const cs = $('#caseSel'), was = cs.value; cs.innerHTML = R.cases.map(s => `<option value="${esc(s.name)}"${s.have ? '' : ' disabled'}>${esc(s.name)} — ${esc(C.desc(s.name))}${s.have ? '' : ' (not read)'}</option>`).join('');
+    const part = R.cases.filter(s => s.have && (s.nFr < s.nFrAll || s.Rc == null)), rev = R.cases.filter(s => s.have && s.rev), one = R.cases.filter(s => s.have && s.oneSided);
+    $('#ovNote').innerHTML = (R.conflicts.length ? `<b style="color:var(--bad)">${R.conflicts.length} result${R.conflicts.length > 1 ? 's' : ''} differ between workbooks (first: ${esc(R.conflicts[0].kind)} ${esc(R.conflicts[0].key)}, ${esc(R.conflicts[0].case)}, in ${esc(R.conflicts[0].file)}); ${[...new Set(R.conflicts.map(c => c.case))].map(esc).join(', ')} are held out. Reset and drop only the workbooks you mean to compare.</b> ` : '')
+      + (part.length ? `<b style="color:var(--warn)">Incomplete: ${part.map(s => esc(s.name) + ' (' + s.nFr + ' of ' + s.nFrAll + ' members, ' + s.nR + ' of ' + s.nRAll + ' bearings)').join(', ')}; ΣR is shown only with every bearing, and the factored dead load only with every member.</b> ` : '')
+      + (rev.length ? `<b style="color:var(--bad)">Forces reverse sign between the models in ${rev.map(s => esc(s.name) + ' (' + s.rev + ' member' + (s.rev > 1 ? 's' : '') + ')').join(', ')}: those members are left out of the ratio; look at them in the case table.</b> ` : '')
+      + (one.length ? `Some girder cuts in ${one.map(s => esc(s.name)).join(', ')} use the shell on one side of a joint only. ` : '')
+      + (bad.length ? `<b style="color:var(--bad)">The reaction totals differ in ${bad.map(s => esc(s.name)).join(', ')}: the loads do not match, so check that these results come from this bridge's workbooks.</b> ` : '')
+      + 'kip, kip-ft and in. (deflection downward positive). ΣR checks the total load only, not each bearing or member. Members larger than 30% of the case’s largest grid force and of the same sign in both models are in the ratio; under 1 means the grid force is the larger. Grid member forces are the grid analysis’s own, before the design additions in the grillage’s cross-frame table (the EL band and the deck strain on skewed top chords).';
+    const cs = $('#caseSel'), was = cs.value; cs.innerHTML = R.cases.map(s => `<option value="${esc(s.name)}"${s.have ? '' : ' disabled'}>${esc(s.name)} — ${esc(C.desc(s.name))}${s.have ? '' : s.conflict ? ' (conflicting files)' : ' (not read)'}</option>`).join('');
     if (was && R.cases.some(s => s.name === was && s.have)) cs.value = was; else { const f = R.cases.find(s => s.have); if (f) cs.value = f.name; }
     drawCase();
     btns.forEach(b => { b.disabled = !got; });
