@@ -825,6 +825,32 @@ guard('Audit batch 2: steel', () => {
     D = C.newData(); await C.addWorkbook(D, map, await wb([T('Joint Reactions', ['Joint', 'OutputCase', 'F3'], ['Text', 'Text', 'Kip'], [['J', k, 5]])]), 'p.xlsx');
     is('companion: ΣR is not shown from part of the bearings', C.compare(map, D).cases[0].Rc, null);
   } catch (err) { is('Audit batch 3: Companion', err.message, 'no error'); } })();
+  // audit batch 4 (December 2026): file readers fail fast and whole on damaged or crafted input
+  await (async () => { try {
+    const G = load('steel-2d-grillage').G2D, C = load('csi-companion').CSC;
+    // DXF: an arc to 1e9 degrees is one turn, not 500 million points; missing or infinite coordinates are named
+    const dxf = ents => ['0', 'SECTION', '2', 'ENTITIES', ...ents.flat(), '0', 'ENDSEC', '0', 'EOF'].join('\n');
+    const t0 = Date.now(), arc = G.readDXF(dxf([['0', 'ARC', '8', 'G', '10', '0', '20', '0', '40', '1', '50', '0', '51', '1000000000']]));
+    is('DXF: an arc of 1e9 degrees reads as at most one turn, quickly', arc.entities[0].pts.length <= 182 && Date.now() - t0 < 2000, true);
+    const err = t => { try { G.readDXF(t); return ''; } catch (e) { return e.message; } };
+    is('DXF: a LINE without its end point is refused by entity', /Entity 1 \(LINE\) has no finite value for group code 11/.test(err(dxf([['0', 'LINE', '8', 'G', '10', '0', '20', '0', '21', '5']]))), true);
+    is('DXF: an ARC with a radius of 1e309 is refused', /no finite value for group code 40/.test(err(dxf([['0', 'ARC', '8', 'G', '10', '0', '20', '0', '40', '1e309', '50', '0', '51', '90']]))), true);
+    is('DXF: layer names are plain keys (a layer called constructor counts once)', G.readDXF(dxf([['0', 'LINE', '8', 'constructor', '10', '0', '20', '0', '11', '1', '21', '0']])).layers.constructor, 1);
+    // Companion: a map is checked whole before it is used
+    const mapErr = j => { try { C.checkMap(j); return ''; } catch (e) { return e.message; } };
+    is('companion: a map with only its kind is refused before it replaces anything', /no cross-frame list/.test(mapErr({ kind: 'bridge-se-csi-companion-map' })), true);
+    // Companion: damaged workbooks
+    const good = await G.xlsxSheets([{ name: 'a', rows: [['TABLE:  Joint Reactions'], ['Joint', 'OutputCase', 'F3'], ['Text', 'Text', 'Kip'], ['J', 'D', 1]] }]);
+    const zerr = b => { try { C.zipEntries(b); return ''; } catch (e) { return e.message; } };
+    const bad = good.slice(); const e = bad.length - 22, cd = bad[e + 16] | bad[e + 17] << 8 | bad[e + 18] << 16 | bad[e + 19] << 24; bad[cd] = 0;
+    is('workbook: a zip directory entry without its signature is refused', /damaged/.test(zerr(bad)), true);
+    const m9 = good.slice(); m9[cd + 10] = 9; is('workbook: a compression method other than stored or deflate is refused', /compression this page does not read/.test(zerr(m9)), true);
+    // a sheet cut off inside its last row is refused rather than read without that row
+    const cut = good.slice(), txt = new TextDecoder('latin1').decode(cut), at = txt.lastIndexOf('</row>');
+    new TextEncoder().encode('<row >').forEach((c, i) => { cut[at + i] = c; });
+    let msg = ''; try { await C.readTables(cut, () => () => {}); } catch (e) { msg = e.message; }
+    is('workbook: a sheet that ends part way through a row is refused', /ends part way through a row/.test(msg), true);
+  } catch (err) { is('Audit batch 4: file readers', err.message, 'no error'); } })();
   console.log('\n' + pass + ' passed, ' + fail + ' failed');
   process.exit(fail ? 1 : 0);
 })();

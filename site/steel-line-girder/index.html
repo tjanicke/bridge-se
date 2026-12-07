@@ -1,5 +1,6 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://collect.open-dot.org; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://collect.open-dot.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="description" content="Free steel I-girder and tub girder line analysis in your browser: dead and HL-93 live load envelopes, AASHTO LRFD checks, load rating and MDX input export.">
 <link rel="canonical" href="https://bridge-se.open-dot.org/steel-line-girder/">
 <meta property="og:type" content="website">
@@ -171,8 +172,14 @@ a{color:var(--accent)}
 <style id="bridge-se-theme-style">.bridge-theme-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}</style>
 <script id="bridge-se-theme-init">try{const t=localStorage.getItem("opendot-bridge-se-theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}</script>
 <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebApplication","@id":"https://bridge-se.open-dot.org/steel-line-girder/#app","name":"Steel Line Girder","url":"https://bridge-se.open-dot.org/steel-line-girder/","description":"Free steel I-girder and tub girder line analysis in your browser: dead and HL-93 live load envelopes, AASHTO LRFD checks, load rating and MDX input export.","applicationCategory":"DesignApplication","applicationSubCategory":"Bridge structural engineering","operatingSystem":"Any (runs in a web browser)","browserRequirements":"Requires JavaScript","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"license":"https://www.gnu.org/licenses/agpl-3.0.html","isPartOf":{"@id":"https://bridge-se.open-dot.org/#website"},"publisher":{"@id":"https://open-dot.org/#org"},"sameAs":"https://github.com/tjanicke/bridge-se/tree/main/site/steel-line-girder"},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Open DOT","item":"https://open-dot.org/"},{"@type":"ListItem","position":2,"name":"Bridge SE","item":"https://bridge-se.open-dot.org/"},{"@type":"ListItem","position":3,"name":"Steel Line Girder","item":"https://bridge-se.open-dot.org/steel-line-girder/"}]}]}</script>
+<style id="bse-field-line">/* form field borders at 3:1 or more against the page in both themes (WCAG 1.4.11) */
+:root{--field-line:oklch(58% .03 250)}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--field-line:oklch(60% .02 250)}}
+:root[data-theme="dark"]{--field-line:oklch(60% .02 250)}
+input,select,textarea{--line:var(--field-line);--line-2:var(--field-line)}
+</style>
 </head><body>
-<nav class="bridge-nav" aria-label="Breadcrumb"><a href="https://open-dot.org/">Open DOT</a><span>›</span><a href="/">Bridge SE</a><span>›</span>Steel Line Girder<span aria-hidden="true">·</span><a href="https://github.com/tjanicke/bridge-se/tree/main/site/steel-line-girder" class="bse-src">Source on GitHub</a></nav>
+<nav class="bridge-nav" aria-label="Breadcrumb"><a href="https://open-dot.org/">Open DOT</a><span>›</span><a href="/">Bridge SE</a><span>›</span>Steel Line Girder<span aria-hidden="true">·</span><a href="https://github.com/tjanicke/bridge-se/tree/main/site/steel-line-girder" class="bse-src">Source on GitHub</a><span aria-hidden="true">·</span><a href="https://github.com/tjanicke/bridge-se/blob/main/LICENSE" class="bse-src" title="Copyright (c) 2026 tjanicke (Open DOT). Free software under the GNU AGPL v3.0, provided as is, without warranty.">© 2026 Open DOT · AGPL-3.0, no warranty</a></nav>
 
 
 <header>
@@ -524,11 +531,14 @@ a{color:var(--accent)}
   // ---------- FE: support-displacement shapes (Müller-Breslau reaction influence lines) ----------
   function solveDense(A, B) { // A n×n (array of Float64Array), B n×m ; returns X
     const n = A.length, m = B[0].length;
+    // a pivot that is zero, not finite, or negligible against the largest stiffness means the beam is not stable as entered
+    let scale = 0; for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) { const v = Math.abs(A[r][k]); if (!isFinite(v)) throw new Error('The stiffness is not a number: check the spans and section properties.'); if (v > scale) scale = v; }
     for (let c = 0; c < n; c++) {
       let p = c, mx = Math.abs(A[c][c]);
       for (let r = c + 1; r < n; r++) if (Math.abs(A[r][c]) > mx) { mx = Math.abs(A[r][c]); p = r; }
       if (p !== c) { [A[p], A[c]] = [A[c], A[p]]; [B[p], B[c]] = [B[c], B[p]]; }
       const piv = A[c][c];
+      if (!(Math.abs(piv) > 1e-12 * scale)) throw new Error('The girder is not stable as entered (singular stiffness): check the supports, spans and section properties.');
       for (let r = c + 1; r < n; r++) {
         const f = A[r][c] / piv; if (f === 0) continue;
         const Ar = A[r], Ac = A[c];
@@ -542,6 +552,7 @@ a{color:var(--accent)}
         let s = B[r][k];
         for (let j = r + 1; j < n; j++) s -= A[r][j] * X[j][k];
         X[r][k] = s / A[r][r];
+        if (!isFinite(X[r][k])) throw new Error('The analysis gave a result that is not a number: check the spans and section properties.');
       }
     }
     return X;
@@ -3667,7 +3678,9 @@ a{color:var(--accent)}
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 </script>
 <script>
-/* Standard 14 font metrics (Adobe AFM via ReportLab): widths per 1000 em, WinAnsi codes; Symbol map unicode -> [code, width] */
+/* Standard 14 font metrics: character widths per 1000 em (WinAnsi codes) and a Symbol map unicode -> [code, width], taken
+   unchanged from Adobe's Core 14 AFM files as distributed with ReportLab; only the widths are kept. Adobe's AFM notice and
+   ReportLab's license are in THIRD_PARTY_NOTICES.md in the source repository. */
 var PDF_METRICS = {"w":{"Helvetica":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584,350,556,350,222,556,333,1000,556,556,333,1000,667,333,1000,350,611,350,350,222,222,333,333,350,556,1000,333,1000,500,333,944,350,500,667,278,333,556,556,556,556,260,556,333,737,370,556,584,333,737,333,400,584,333,333,333,556,537,278,333,333,365,556,834,834,834,611,667,667,667,667,667,667,1000,722,667,667,667,667,278,278,278,278,722,722,778,778,778,778,778,584,778,722,722,722,722,667,667,611,556,556,556,556,556,556,889,500,556,556,556,556,278,278,278,278,556,556,556,556,556,556,556,584,611,556,556,556,556,500,556,500],"Helvetica-Bold":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,278,333,474,556,556,889,722,238,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,333,333,584,584,584,611,975,722,722,722,722,667,611,778,722,278,556,722,611,833,722,778,667,778,722,667,611,722,667,944,667,667,611,333,278,333,584,556,333,556,611,556,611,556,333,611,611,278,278,556,278,889,611,611,611,611,389,556,333,611,556,778,556,556,500,389,280,389,584,350,556,350,278,556,500,1000,556,556,333,1000,667,333,1000,350,611,350,350,278,278,500,500,350,556,1000,333,1000,556,333,944,350,500,667,278,333,556,556,556,556,280,556,333,737,370,556,584,333,737,333,400,584,333,333,333,611,556,278,333,333,365,556,834,834,834,611,722,722,722,722,722,722,1000,722,667,667,667,667,278,278,278,278,722,722,778,778,778,778,778,584,778,722,722,722,722,667,667,611,556,556,556,556,556,556,889,556,556,556,556,556,278,278,278,278,611,611,611,611,611,611,611,584,611,611,611,611,611,556,611,556],"Helvetica-Oblique":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584,350,556,350,222,556,333,1000,556,556,333,1000,667,333,1000,350,611,350,350,222,222,333,333,350,556,1000,333,1000,500,333,944,350,500,667,278,333,556,556,556,556,260,556,333,737,370,556,584,333,737,333,400,584,333,333,333,556,537,278,333,333,365,556,834,834,834,611,667,667,667,667,667,667,1000,722,667,667,667,667,278,278,278,278,722,722,778,778,778,778,778,584,778,722,722,722,722,667,667,611,556,556,556,556,556,556,889,500,556,556,556,556,278,278,278,278,556,556,556,556,556,556,556,584,611,556,556,556,556,500,556,500],"Courier":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600]},"win":{"32":32,"33":33,"34":34,"35":35,"36":36,"37":37,"38":38,"39":39,"40":40,"41":41,"42":42,"43":43,"44":44,"45":45,"46":46,"47":47,"48":48,"49":49,"50":50,"51":51,"52":52,"53":53,"54":54,"55":55,"56":56,"57":57,"58":58,"59":59,"60":60,"61":61,"62":62,"63":63,"64":64,"65":65,"66":66,"67":67,"68":68,"69":69,"70":70,"71":71,"72":72,"73":73,"74":74,"75":75,"76":76,"77":77,"78":78,"79":79,"80":80,"81":81,"82":82,"83":83,"84":84,"85":85,"86":86,"87":87,"88":88,"89":89,"90":90,"91":91,"92":92,"93":93,"94":94,"95":95,"96":96,"97":97,"98":98,"99":99,"100":100,"101":101,"102":102,"103":103,"104":104,"105":105,"106":106,"107":107,"108":108,"109":109,"110":110,"111":111,"112":112,"113":113,"114":114,"115":115,"116":116,"117":117,"118":118,"119":119,"120":120,"121":121,"122":122,"123":123,"124":124,"125":125,"126":126,"127":127,"8364":128,"8218":130,"402":131,"8222":132,"8230":133,"8224":134,"8225":135,"710":136,"8240":137,"352":138,"8249":139,"338":140,"381":142,"8216":145,"8217":146,"8220":147,"8221":148,"8226":149,"8211":150,"8212":151,"732":152,"8482":153,"353":154,"8250":155,"339":156,"382":158,"376":159,"160":160,"161":161,"162":162,"163":163,"164":164,"165":165,"166":166,"167":167,"168":168,"169":169,"170":170,"171":171,"172":172,"173":173,"174":174,"175":175,"176":176,"177":177,"178":178,"179":179,"180":180,"181":181,"182":182,"183":183,"184":184,"185":185,"186":186,"187":187,"188":188,"189":189,"190":190,"191":191,"192":192,"193":193,"194":194,"195":195,"196":196,"197":197,"198":198,"199":199,"200":200,"201":201,"202":202,"203":203,"204":204,"205":205,"206":206,"207":207,"208":208,"209":209,"210":210,"211":211,"212":212,"213":213,"214":214,"215":215,"216":216,"217":217,"218":218,"219":219,"220":220,"221":221,"222":222,"223":223,"224":224,"225":225,"226":226,"227":227,"228":228,"229":229,"230":230,"231":231,"232":232,"233":233,"234":234,"235":235,"236":236,"237":237,"238":238,"239":239,"240":240,"241":241,"242":242,"243":243,"244":244,"245":245,"246":246,"247":247,"248":248,"249":249,"250":250,"251":251,"252":252,"253":253,"254":254,"255":255},"sym":{"8704":[34,713],"8707":[36,549],"8715":[39,439],"8727":[42,500],"8722":[45,549],"8773":[64,549],"913":[65,722],"914":[66,667],"935":[67,722],"8710":[68,612],"917":[69,611],"934":[70,763],"915":[71,603],"919":[72,722],"921":[73,333],"977":[74,631],"922":[75,722],"923":[76,686],"924":[77,889],"925":[78,722],"927":[79,722],"928":[80,768],"920":[81,741],"929":[82,556],"931":[83,592],"932":[84,611],"933":[85,690],"962":[86,439],"8486":[87,768],"926":[88,645],"936":[89,795],"918":[90,611],"8756":[92,863],"8869":[94,658],"63717":[96,500],"945":[97,631],"946":[98,549],"967":[99,549],"948":[100,494],"949":[101,439],"966":[102,521],"947":[103,411],"951":[104,603],"953":[105,329],"981":[106,603],"954":[107,549],"955":[108,549],"957":[110,521],"959":[111,549],"960":[112,549],"952":[113,521],"961":[114,549],"963":[115,603],"964":[116,439],"965":[117,576],"982":[118,713],"969":[119,686],"958":[120,493],"968":[121,686],"950":[122,494],"8764":[126,549],"8364":[160,750],"978":[161,620],"8242":[162,247],"8804":[163,549],"8260":[164,167],"8734":[165,713],"9827":[167,753],"9830":[168,753],"9829":[169,753],"9824":[170,753],"8596":[171,1042],"8592":[172,987],"8593":[173,603],"8594":[174,987],"8595":[175,603],"8243":[178,411],"8805":[179,549],"8733":[181,713],"8706":[182,494],"8226":[183,460],"8800":[185,549],"8801":[186,549],"8776":[187,549],"8230":[188,1000],"63718":[189,603],"63719":[190,1000],"8629":[191,658],"8501":[192,823],"8465":[193,686],"8476":[194,795],"8472":[195,987],"8855":[196,768],"8853":[197,768],"8709":[198,823],"8745":[199,768],"8746":[200,768],"8835":[201,713],"8839":[202,713],"8836":[203,713],"8834":[204,713],"8838":[205,713],"8712":[206,713],"8713":[207,713],"8736":[208,768],"8711":[209,713],"63194":[210,790],"63193":[211,790],"63195":[212,890],"8719":[213,823],"8730":[214,549],"8901":[215,250],"8743":[217,603],"8744":[218,603],"8660":[219,1042],"8656":[220,987],"8657":[221,603],"8658":[222,987],"8659":[223,603],"9674":[224,494],"9001":[225,329],"63720":[226,790],"63721":[227,790],"63722":[228,786],"8721":[229,713],"63723":[230,384],"63724":[231,384],"63725":[232,384],"63726":[233,384],"63727":[234,384],"63728":[235,384],"63729":[236,494],"63730":[237,494],"63731":[238,494],"63732":[239,494],"9002":[241,329],"8747":[242,274],"8992":[243,686],"63733":[244,686],"8993":[245,686],"63734":[246,384],"63735":[247,384],"63736":[248,384],"63737":[249,384],"63738":[250,384],"63739":[251,384],"63740":[252,494],"63741":[253,494],"63742":[254,494]}};
 if (typeof module !== 'undefined') module.exports = PDF_METRICS;
 
@@ -3785,10 +3798,12 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
       }
       objs[pagesId - 1] = ['<< /Type /Pages /Kids [' + kids.map(k => k + ' 0 R').join(' ') + '] /Count ' + kids.length + ' >>'];
       const pdfStr = s => '(' + esc([...String(s)].map(ch => { const u = ch.codePointAt(0); return MET.win[u] != null ? MET.win[u] : 0x3F; })) + ')';
+      // document information (title, subject) as UTF-16BE text, so a title such as “Structure 016–0123” reads correctly
+      const pdfU = s => '<FEFF' + [...String(s)].map(ch => { const u = ch.codePointAt(0); return u > 0xFFFF ? [0xD800 + ((u - 0x10000) >> 10), 0xDC00 + ((u - 0x10000) & 0x3FF)] : [u]; }).flat().map(c => c.toString(16).toUpperCase().padStart(4, '0')).join('') + '>';
       const d = new Date(), pad = v => String(v).padStart(2, '0');
       const date = 'D:' + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds());
-      const infoId = add(['<< /Title ' + pdfStr(this.info.title || '') + ' /Subject ' + pdfStr(this.info.subject || '') + ' /Creator ' + pdfStr(this.info.creator || '') + ' /Producer (Bridge SE report writer) /CreationDate (' + date + ') >>']);
-      const catId = add(['<< /Type /Catalog /Pages ' + pagesId + ' 0 R >>']);
+      const infoId = add(['<< /Title ' + pdfU(this.info.title || '') + ' /Subject ' + pdfU(this.info.subject || '') + ' /Creator ' + pdfU(this.info.creator || '') + ' /Producer (Bridge SE report writer) /CreationDate (' + date + ') >>']);
+      const catId = add(['<< /Type /Catalog /Pages ' + pagesId + ' 0 R /Lang (en-US) >>']); // document language for assistive technology
       // assemble
       const chunks = []; let len = 0; const offs = [];
       const push = x => { const b = typeof x === 'string' ? enc(x) : x; chunks.push(b); len += b.length; };
@@ -4544,7 +4559,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
   const num = t => parseFloat(t);
 
   function parseMDX(text) {
-    const L = text.replace(/\r/g, '').split('\n').map(s => s.replace(/\s+$/, ''));
+    const L = text.replace(/\r/g, '').split('\n').map(s => s.trimEnd());
     const notes = [], warn = [];
     const find = (re, from = 0) => { for (let i = from; i < L.length; i++) if (re.test(L[i])) return i; return -1; };
     const numsIn = s => (s.match(/-?\d*\.\d+|-?\d+/g) || []).map(Number);
@@ -5179,7 +5194,7 @@ const STORE={i:'lgc-model-v1',tub:'lgc-tub-v1'}, KIND_KEY='lgc-kind';
 const kindOf=m=>m&&m.kind==='tub'?'tub':'i';
 let model=null, impNotes=null, startKind='i';
 try{ if(localStorage.getItem(KIND_KEY)==='tub') startKind='tub'; }catch(e){}
-function storedModel(k){ try{ const s=localStorage.getItem(STORE[k]); if(s){ const m=JSON.parse(s); if(kindOf(m)===k) return m; } }catch(e){} return null; }
+function storedModel(k){ try{ const s=localStorage.getItem(STORE[k]); if(s){ const m=JSON.parse(s,(q,v)=>q==='__proto__'||q==='constructor'||q==='prototype'?undefined:v); if(kindOf(m)===k) return checkModel(m); } }catch(e){} return null; } // a saved girder that fails the file checks is not used
 const defaultModel=k=>(k||kindOf(model))==='tub'?migrate(EXAMPLES.tub5()):withDeckWeight(migrate(window.LG_EXAMPLES?EXAMPLES.b7u2():EXAMPLES.pg3()));
 model=storedModel(startKind); model=model?migrate(model):defaultModel(startKind);
 function saveModel(){ try{ localStorage.setItem(STORE[kindOf(model)],JSON.stringify(model)); localStorage.setItem(KIND_KEY,kindOf(model)); }catch(e){} }
@@ -5226,10 +5241,10 @@ const CATS=[
 // ---------- input rail ----------
 function field(path,label,unit,attrs=''){
   const v=get(path);
-  return `<label class="f">${label} <span class="u">${unit||''}</span><input class="n" id="in-${path}" data-path="${path}" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="${v??''}" ${attrs}></label>`;
+  return `<label class="f">${label} <span class="u">${unit||''}</span><input class="n" id="in-${path}" data-path="${path}" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="${esc(v??'')}" ${attrs}></label>`;
 }
 function check(path,label){ return `<label class="chk"><input type="checkbox" id="in-${path}" data-path="${path}" data-kind="bool" ${get(path)?'checked':''}> ${label}</label>`; }
-function sel(path,label,opts){ const v=String(get(path)??''); return `<label class="f">${label}<select id="in-${path}" data-path="${path}" data-kind="text">${opts.map(([o,t])=>`<option value="${o}" ${String(o)===v?'selected':''}>${t}</option>`).join('')}</select></label>`; }
+function sel(path,label,opts){ const v=String(get(path)??''); return `<label class="f">${label}<select id="in-${path}" data-path="${path}" data-kind="text">${opts.map(([o,t])=>`<option value="${esc(o)}" ${String(o)===v?'selected':''}>${t}</option>`).join('')}</select></label>`; }
 function get(path){return path.split('.').reduce((o,k)=>o==null?o:o[k],model);}
 // ---------- live load panel: HL-93 or pedestrian, and permit trucks ----------
 const PERMIT_OPTS=[['routine','Routine or annual (mixes with traffic)'],['escorted','Special, single trip, escorted'],['single','Special, single trip, mixes with traffic'],['multi','Special, multiple trips (< 100)']];
@@ -5314,7 +5329,7 @@ function set(path,val){const ks=path.split('.');let o=model;for(let i=0;i<ks.len
 const CATOPTS=[['A','A'],['B','B'],["B'","B′"],['C','C'],["C'","C′"],['D','D'],['E','E'],["E'","E′"]];
 
 function renderRail(){
-  const secOpts=id=>model.sections.map(s=>`<option value="${s.id}" ${s.id===id?'selected':''}>${s.id}</option>`).join('');
+  const secOpts=id=>model.sections.map(s=>`<option value="${esc(s.id)}" ${s.id===id?'selected':''}>${esc(s.id)}</option>`).join('');
   const shapeOpts=sel=>Object.keys(W_SHAPES).map(k=>`<option ${k===sel?'selected':''}>${k}</option>`).join('');
   const secRows=model.sections.map((s,i)=>{
     const head=`<tr><td colspan="4" style="padding-top:10px"><div style="display:flex;gap:6px;align-items:center">
@@ -5322,7 +5337,7 @@ function renderRail(){
       <input data-sec="${i}" data-k="name" value="${esc(s.name||'')}" aria-label="Section name">
       <select style="width:84px;flex:none" data-sec="${i}" data-k="type" aria-label="Section type"><option value="plate" ${s.type==='plate'?'selected':''}>Plate</option><option value="rolled" ${s.type==='rolled'?'selected':''}>Rolled</option></select>
       <button class="xbtn" data-delsec="${i}" aria-label="Delete section">×</button></div></td></tr>`;
-    const num=(k,lab)=>`<input class="n" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" data-sec="${i}" data-k="${k}" value="${s[k]??''}"${/^Fy[twb]$/.test(k)?` placeholder="${esc(model.Fy)}"`:k==='haunch'?` placeholder="${esc(model.deck.haunch)}"`:''} aria-label="${esc(s.id)} ${lab||k}">`;
+    const num=(k,lab)=>`<input class="n" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" data-sec="${i}" data-k="${k}" value="${esc(s[k]??'')}"${/^Fy[twb]$/.test(k)?` placeholder="${esc(model.Fy)}"`:k==='haunch'?` placeholder="${esc(model.deck.haunch)}"`:''} aria-label="${esc(s.id)} ${lab||k}">`;
     const row=(lab,a,b,c)=>`<tr><td class="hint">${lab}</td><td>${a}</td><td>${b}</td><td>${c}</td></tr>`;
     const one=(lab,k,what)=>`<tr><td class="hint" colspan="2">${lab}</td><td colspan="2">${num(k,what)}</td></tr>`;
     const cover=row('Top cover plate',num('cptB','top cover plate width'),num('cptT','top cover plate thickness'),'')+row('Bottom cover plate',num('cpbB','bottom cover plate width'),num('cpbT','bottom cover plate thickness'),'');
@@ -5344,11 +5359,11 @@ function renderRail(){
       row('Web',num('D','web depth D'),num('tw','web thickness'),num('Fyw','web Fy'))+
       row('Bottom flange',num('bb','bottom flange width'),num('tb','bottom flange thickness'),num('Fyb','bottom flange Fy'))+tail;
   }).join('');
-  const rngRows=model.ranges.map((r,i)=>`<tr><td><input class="n" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" data-rng="${i}" data-k="from" value="${r.from}" aria-label="From"></td>
-    <td><input class="n" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" data-rng="${i}" data-k="to" value="${r.to}" aria-label="To"></td>
+  const rngRows=model.ranges.map((r,i)=>`<tr><td><input class="n" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" data-rng="${i}" data-k="from" value="${esc(r.from)}" aria-label="From"></td>
+    <td><input class="n" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" data-rng="${i}" data-k="to" value="${esc(r.to)}" aria-label="To"></td>
     <td><select data-rng="${i}" data-k="sec" aria-label="Section">${secOpts(r.sec)}</select></td>
     <td><button class="xbtn" data-delrng="${i}" aria-label="Delete range">×</button></td></tr>`).join('');
-  const spanRows=model.spans.map((L,i)=>`<label class="f">Span ${i+1} <span class="u">ft</span><div style="display:flex;gap:4px"><input class="n" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" data-span="${i}" value="${L}" id="span-${i}">${model.spans.length>1?`<button class="xbtn" data-delspan="${i}" aria-label="Delete span">×</button>`:''}</div></label>`).join('');
+  const spanRows=model.spans.map((L,i)=>`<label class="f">Span ${i+1} <span class="u">ft</span><div style="display:flex;gap:4px"><input class="n" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" data-span="${i}" value="${esc(L)}" id="span-${i}">${model.spans.length>1?`<button class="xbtn" data-delspan="${i}" aria-label="Delete span">×</button>`:''}</div></label>`).join('');
   const fat=model.fatigue, LFD=isLFD(), TUB=model.kind==='tub';
   const wasOpen=[...$('rail').querySelectorAll('details.grp')].map(d=>[d.querySelector('summary').textContent,d.open]);
   $('rail').innerHTML=`
@@ -6189,7 +6204,8 @@ function csv(){
   res.pois.forEach(p=>{ const f=v=>v===Infinity?'inf':isFinite(v)?v.toFixed(3):'';
     rows.push([p.label,p.x.toFixed(3),p.secs.join('/'),p.MDC1.toFixed(1),p.MDC2.toFixed(1),p.MDW.toFixed(1),p.LLpos.toFixed(1),p.LLneg.toFixed(1),p.DFm.toFixed(4),p.DFv.toFixed(4),
      ...['flexure','shear','fatigue','service','construct'].map(k=>f(catMaxAt(p,k))), f(rfMinAt(p,resLFD()?(c=>!!c.rating):(c=>c.lim==='Strength I'))), f(rfMinAt(p,resLFD()?(c=>!!c.rating):(c=>c.lim==='Strength I'),'RFop'))]);});
-  return rows.map(r=>r.join(',')).join('\n');
+  const cell=v=>{ const t=String(v??''); if(/^-?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(t)||t==='inf') return t; const u=/^[=+\-@\t\r]/.test(t)?"'"+t:t; return /[",\r\n]/.test(u)?'"'+u.replace(/"/g,'""')+'"':u; };
+  return rows.map(r=>r.map(cell).join(',')).join('\n');
 }
 async function copyText(txt,btn,fallbackEl){
   try{ await navigator.clipboard.writeText(txt); const o=btn.textContent; btn.textContent='Copied'; setTimeout(()=>btn.textContent=o,1400); }
@@ -6256,7 +6272,7 @@ $('detAll').addEventListener('change',renderDetail);
 $('impBox').addEventListener('click',e=>{ if(e.target.id==='impClose') $('impBox').hidden=true; });
 $('mdxFile').addEventListener('change',e=>{ const f=e.target.files[0]; if(!f) return; const r=new FileReader(); r.onload=()=>importText(r.result,f.name); r.readAsText(f); e.target.value=''; });
 document.addEventListener('dragover',e=>{ e.preventDefault(); });
-document.addEventListener('drop',e=>{ e.preventDefault(); const f=e.dataTransfer&&e.dataTransfer.files[0]; if(!f) return; const r=new FileReader(); r.onload=()=>{ const t=String(r.result); if(/^\s*\{/.test(t)) loadModelText(t,f.name); else importText(t,f.name); }; r.readAsText(f); });
+document.addEventListener('drop',e=>{ e.preventDefault(); const f=e.dataTransfer&&e.dataTransfer.files[0]; if(!f) return; if(f.size>2e7){ ioStatus('Could not load '+f.name+': the file is over 20 MB.'); return; } const r=new FileReader(); r.onload=()=>{ const t=String(r.result); if(/^\s*\{/.test(t)) loadModelText(t,f.name); else importText(t,f.name); }; r.onerror=()=>ioStatus('Could not read '+f.name+'.'); r.readAsText(f); });
 $('example').addEventListener('change',e=>{ const k=e.target.value; if(!k) return; const ed=String(model.code.edition); saveModel(); model=withDeckWeight(migrate(EXAMPLES[k]())); if(model.kind!=='tub') model.code.edition=ed; selI=null; fillReport(); $('impBox').hidden=true; renderRail(); syncEdition(); run(); e.target.value=''; });
 $('resTbl').addEventListener('click',e=>{ const tr=e.target.closest('tr[data-i]'); if(tr) select(+tr.dataset.i,false); });
 $('btnJson').addEventListener('click',()=>{ refreshIO(true); $('ioCard').scrollIntoView({block:'start'}); });
@@ -6265,13 +6281,28 @@ $('btnCopy').addEventListener('click',e=>copyText($('jsonTxt').value,e.target,$(
 // ---------- save or load input ----------
 function refreshIO(force){ const ta=$('ioTxt'); if(ta&&(force||document.activeElement!==ta)) ta.value=JSON.stringify(model,null,1); }
 function ioStatus(t){ $('ioStat').textContent=t; }
+// a project file is data only: keys that would reach object prototypes are dropped, and the numbers and names it must
+// hold are checked before it replaces the girder on screen
+const MAX_FILE=5e6;
+const safeParse=txt=>{ if(String(txt).length>MAX_FILE) throw new Error('the file is over 5 MB.'); return JSON.parse(txt,(k,v)=>k==='__proto__'||k==='constructor'||k==='prototype'?undefined:v); };
+function checkModel(m){
+  const num=(v,what,blank)=>{ if(blank&&(v==null||v==='')) return; if(!(typeof v==='number'||typeof v==='string')||!isFinite(+v)||String(v).trim()==='') throw new Error(what+' is not a number ('+JSON.stringify(String(v).slice(0,40))+').'); };
+  if(!m||typeof m!=='object'||!Array.isArray(m.spans)||!Array.isArray(m.sections)||!Array.isArray(m.ranges)) throw new Error('this is not a saved Steel Line Girder input (it needs spans, sections and ranges).');
+  if(!m.spans.length||m.spans.length>20) throw new Error('it needs 1 to 20 spans.');
+  m.spans.forEach((L,i)=>{ num(L,'span '+(i+1)); if(!(+L>0)) throw new Error('span '+(i+1)+' must be greater than zero.'); });
+  const ids=new Set();
+  m.sections.forEach((q,i)=>{ if(!q||typeof q!=='object'||typeof q.id!=='string'||!q.id.trim()) throw new Error('section '+(i+1)+' has no id.'); if(ids.has(q.id)) throw new Error('section id '+q.id+' is used twice.'); ids.add(q.id);
+    Object.keys(q).forEach(k=>{ if(!['id','name','type','shape'].includes(k)&&(typeof q[k]!=='boolean')) num(q[k],'section '+q.id+' '+k,true); }); });
+  m.ranges.forEach((r,i)=>{ if(!r||typeof r!=='object') throw new Error('range '+(i+1)+' is not valid.'); num(r.from,'range '+(i+1)+' start'); num(r.to,'range '+(i+1)+' end'); if(!ids.has(r.sec)) throw new Error('range '+(i+1)+' names a section that is not in the file.'); });
+  return m;
+}
 function loadModelText(txt,what){
+  const prev=model;
   try{
-    const m=JSON.parse(txt);
-    if(!m||!Array.isArray(m.spans)||!Array.isArray(m.sections)||!Array.isArray(m.ranges)) throw new Error('this is not a saved Steel Line Girder input (it needs spans, sections and ranges).');
-    saveModel(); model=migrate(m); selI=null; $('impBox').hidden=true; $('errBox').hidden=true;
-    fillReport(); renderRail(); syncEdition(); run(); refreshIO(true); ioStatus('Loaded '+(what||'input')+'.');
-  }catch(e){ ioStatus('Could not load '+(what||'that input')+': '+e.message); }
+    const m=checkModel(safeParse(txt));
+    model=migrate(m); selI=null; $('impBox').hidden=true; $('errBox').hidden=true;
+    fillReport(); renderRail(); syncEdition(); run(); refreshIO(true); saveModel(); ioStatus('Loaded '+(what||'input')+'.');
+  }catch(e){ model=prev; try{ fillReport(); renderRail(); syncEdition(); run(); }catch(_){} ioStatus('Could not load '+(what||'that input')+': '+e.message+' The girder on screen is unchanged.'); }
 }
 $('ioCopy').addEventListener('click',e=>{ refreshIO(true); copyText($('ioTxt').value,e.target,$('ioTxt')); });
 $('ioSave').addEventListener('click',()=>{
@@ -6281,7 +6312,9 @@ $('ioSave').addEventListener('click',()=>{
   setTimeout(()=>URL.revokeObjectURL(url),60000); ioStatus('Saved '+a.download+'.');
 });
 $('ioOpen').addEventListener('click',()=>$('ioFile').click());
-$('ioFile').addEventListener('change',e=>{ const f=e.target.files[0]; if(!f) return; const r=new FileReader(); r.onload=()=>loadModelText(String(r.result),f.name); r.readAsText(f); e.target.value=''; });
+$('ioFile').addEventListener('change',e=>{ const f=e.target.files[0]; if(!f) return; e.target.value='';
+  if(f.size>MAX_FILE&&!/\.mdx|\.dat$/i.test(f.name)){ ioStatus('Could not load '+f.name+': the file is over 5 MB.'); return; }
+  const r=new FileReader(); r.onload=()=>loadModelText(String(r.result),f.name); r.onerror=()=>ioStatus('Could not read '+f.name+'.'); r.readAsText(f); });
 $('ioLoad').addEventListener('click',()=>loadModelText($('ioTxt').value,'pasted text'));
 let resetArmed=null;
 $('ioReset').addEventListener('click',e=>{
@@ -6322,4 +6355,27 @@ run();
   label();
 })();
 </script>
+<script id="bse-keyboard-pick">/* keyboard access: what is picked by clicking (result rows, stations, chart points) is reached with Tab and picked with
+   Enter or Space; focus returns to the same item after the page redraws */
+(() => { const SEL = 'tr[data-i]', NATIVE = 'button,a,input,select,textarea';
+  const mark = () => document.querySelectorAll(SEL).forEach(el => { if (el.closest('#rail') || el.matches(NATIVE)) return;
+    if (!el.hasAttribute('tabindex')) el.tabIndex = 0; if (el.tagName !== 'TR' && !el.hasAttribute('role')) el.setAttribute('role', 'button'); });
+  new MutationObserver(mark).observe(document.body, { childList: true, subtree: true }); mark();
+  document.addEventListener('keydown', e => { if (e.key !== 'Enter' && e.key !== ' ') return; const el = e.target;
+    if (!(el instanceof Element) || !el.matches(SEL) || el.matches(NATIVE) || el.closest('#rail')) return;
+    e.preventDefault(); const key = JSON.stringify(Object.assign({}, el.dataset)), tag = el.tagName; el.click();
+    requestAnimationFrame(() => { const n = [...document.querySelectorAll(SEL)].find(q => q.tagName === tag && JSON.stringify(Object.assign({}, q.dataset)) === key); if (n) n.focus(); }); });
+})();</script>
+<script id="bse-table-labels">/* each input in an editable table is named for its row and column ("Span 2, Length (ft)"), so it can be told apart
+   when moving through the form with a screen reader */
+(() => { const name = el => { if (el.hasAttribute('aria-label') || el.hasAttribute('aria-labelledby') || el.closest('label')) return;
+    const td = el.closest('td'), tr = el.closest('tr'), tb = el.closest('table'); if (!td || !tr || !tb) return;
+    const col = [...tr.children].indexOf(td), hr = tb.tHead && tb.tHead.rows[tb.tHead.rows.length - 1];
+    const ch = hr && hr.cells[col] ? hr.cells[col].textContent.trim() : '';
+    const first = tr.cells[0], rowTxt = first && first !== td && !first.querySelector('input,select,textarea') ? first.textContent.trim() : '';
+    const row = (tb.closest('fieldset') && tb.closest('fieldset').querySelector('legend') ? tb.closest('fieldset').querySelector('legend').firstChild.textContent.trim().replace(/s$/, '') + ' ' : 'Row ') + (rowTxt || (tr.sectionRowIndex + 1));
+    el.setAttribute('aria-label', row + (ch ? ', ' + ch : '')); };
+  const all = () => document.querySelectorAll('table input:not([type=hidden]), table select, table textarea').forEach(name);
+  new MutationObserver(all).observe(document.body, { childList: true, subtree: true }); all();
+})();</script>
 </body></html>

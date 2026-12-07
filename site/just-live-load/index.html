@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://collect.open-dot.org; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://collect.open-dot.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Just Live Load: Continuous Beam HL-93 Envelopes | Bridge SE</title>
 <meta name="description" content="Free continuous-beam live load analyzer: AASHTO LRFD HL-93, HS-20 (LFD) and permit moment, shear and reaction envelopes with variable EI. Runs in your browser.">
@@ -217,13 +218,19 @@ header.top{flex-wrap:wrap}
 h1,h2,.brand h1{font-family:"Chakra Petch","IBM Plex Sans",ui-sans-serif,sans-serif}
 </style>
 <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebApplication","@id":"https://bridge-se.open-dot.org/just-live-load/#app","name":"Just Live Load","url":"https://bridge-se.open-dot.org/just-live-load/","description":"Free continuous-beam live load analyzer: AASHTO LRFD HL-93, HS-20 (LFD) and permit moment, shear and reaction envelopes with variable EI. Runs in your browser.","applicationCategory":"DesignApplication","applicationSubCategory":"Bridge structural engineering","operatingSystem":"Any (runs in a web browser)","browserRequirements":"Requires JavaScript","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"license":"https://www.gnu.org/licenses/agpl-3.0.html","isPartOf":{"@id":"https://bridge-se.open-dot.org/#website"},"publisher":{"@id":"https://open-dot.org/#org"},"sameAs":"https://github.com/tjanicke/bridge-se/tree/main/site/just-live-load"},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Open DOT","item":"https://open-dot.org/"},{"@type":"ListItem","position":2,"name":"Bridge SE","item":"https://bridge-se.open-dot.org/"},{"@type":"ListItem","position":3,"name":"Just Live Load","item":"https://bridge-se.open-dot.org/just-live-load/"}]}]}</script>
+<style id="bse-field-line">/* form field borders at 3:1 or more against the page in both themes (WCAG 1.4.11) */
+:root{--field-line:oklch(58% .03 250)}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--field-line:oklch(60% .02 250)}}
+:root[data-theme="dark"]{--field-line:oklch(60% .02 250)}
+input,select,textarea{--line:var(--field-line);--line-2:var(--field-line)}
+</style>
 </head>
 <body>
 <header class="top">
   <div class="app-identity">
     <a class="app-logo" href="/" aria-label="Bridge SE home"><img src="/assets/bridge-se-logo.png" width="64" height="64" alt=""></a>
     <div class="app-identity-text">
-    <nav class="breadcrumbs" aria-label="Breadcrumb"><a href="https://open-dot.org/">Open DOT</a><span aria-hidden="true">/</span><a href="/">Bridge SE</a><span aria-hidden="true">·</span><a href="https://github.com/tjanicke/bridge-se/tree/main/site/just-live-load" class="bse-src">Source on GitHub</a></nav>
+    <nav class="breadcrumbs" aria-label="Breadcrumb"><a href="https://open-dot.org/">Open DOT</a><span aria-hidden="true">/</span><a href="/">Bridge SE</a><span aria-hidden="true">·</span><a href="https://github.com/tjanicke/bridge-se/tree/main/site/just-live-load" class="bse-src">Source on GitHub</a><span aria-hidden="true">·</span><a href="https://github.com/tjanicke/bridge-se/blob/main/LICENSE" class="bse-src" title="Copyright (c) 2026 tjanicke (Open DOT). Free software under the GNU AGPL v3.0, provided as is, without warranty.">© 2026 Open DOT · AGPL-3.0, no warranty</a></nav>
     <div class="brand"><h1>Just Live Load</h1><span>Continuous-beam envelopes · HL-93 · HS-20 · Permits</span></div>
     </div>
   </div>
@@ -363,7 +370,7 @@ const ConsysEngine = (() => {
     /* banded LU (SPD, no pivoting) */
     for (let k = 0; k < nf; k++) {
       const piv = Kb[k * W + bw];
-      if (!(Math.abs(piv) > 1e-12)) return { errors: ['Structure is unstable (singular stiffness). Check spans and supports.'] };
+      if (!(Math.abs(piv) > 1e-12) || !isFinite(piv)) return { errors: ['Structure is unstable (singular stiffness). Check spans and supports.'] };
       const iEnd = Math.min(nf - 1, k + bw);
       for (let i = k + 1; i <= iEnd; i++) {
         const f = Kb[i * W + (k - i + bw)] / piv;
@@ -853,9 +860,31 @@ const DEFAULT = () => ({
     permits:[ newPermit('type3s2') ] }
 });
 
-let S; try { S = JSON.parse(localStorage.getItem(STORE)) } catch(e) { S = null }
-if (!S || !Array.isArray(S.spans)) S = DEFAULT();
-else { const d = DEFAULT(), had = S.options && S.options.legal; S.options = Object.assign(d.options, S.options || {}); S.options.hl93 = Object.assign(d.options.hl93, S.options.hl93); S.options.hs = Object.assign(DEFAULT().options.hs, S.options.hs); S.options.legal = Object.assign(LEGAL_DEF(), had || { on:false }); }
+// a saved or opened model is data only: keys that would reach object prototypes are dropped, and the spans and segments are
+// checked before the model replaces the one on screen or in the browser's storage
+const safeParse = t => { if (String(t).length > 5e6) throw new Error('the file is over 5 MB'); return JSON.parse(t, (k, v) => (k === '__proto__' || k === 'constructor' || k === 'prototype' ? undefined : v)); };
+function checkModel(o) {
+  const pos = (v, what) => { if (typeof v === 'boolean' || v === null || String(v).trim() === '' || !(+v > 0) || !isFinite(+v)) throw new Error(what + ' must be a number greater than zero'); };
+  if (!o || typeof o !== 'object' || !Array.isArray(o.spans) || !Array.isArray(o.segments)) throw new Error('it needs spans and segments');
+  if (!o.spans.length || o.spans.length > 20) throw new Error('it needs 1 to 20 spans');
+  o.spans.forEach((L, i) => pos(L, 'span ' + (i + 1)));
+  if (!o.segments.length || o.segments.length > 200) throw new Error('it needs 1 to 200 segments');
+  o.segments.forEach((g, i) => { if (!g || typeof g !== 'object') throw new Error('segment ' + (i + 1) + ' is not valid'); pos(g.len, 'segment ' + (i + 1) + ' length'); pos(g.E, 'segment ' + (i + 1) + ' E'); pos(g.I1, 'segment ' + (i + 1) + ' I');
+    if (g.I2 != null && String(g.I2).trim() !== '') pos(g.I2, 'segment ' + (i + 1) + ' I at the end'); });
+  if (o.options != null && typeof o.options !== 'object') throw new Error('the options are not valid');
+  if (o.options && o.options.permits != null && !Array.isArray(o.options.permits)) throw new Error('the permits are not a list');
+  return o;
+}
+function adopt(o) {
+  const d = DEFAULT(), had = o.options && o.options.legal, n = Object.assign(d, o, { options: Object.assign(d.options, o.options || {}) });
+  n.options.hl93 = Object.assign(DEFAULT().options.hl93, n.options.hl93); n.options.hs = Object.assign(DEFAULT().options.hs, n.options.hs);
+  n.options.legal = Object.assign(LEGAL_DEF(), had || { on:false }); if (!Array.isArray(n.options.permits)) n.options.permits = [];
+  return n;
+}
+let S, startNote = '';
+try { const raw = localStorage.getItem(STORE); if (raw) { try { S = adopt(checkModel(safeParse(raw))); }
+  catch (e) { S = null; startNote = 'The beam saved in this browser could not be used (' + e.message + '), so the example is shown. It is kept under "' + STORE + '-unreadable" until another unreadable save replaces it.'; try { localStorage.setItem(STORE + '-unreadable', raw); } catch (_) {} } } } catch (e) { S = null; }
+if (!S) S = DEFAULT();
 let RES = null, selSec = null, ilResp = null, hidden = new Set(), tab = 'M', timer = null;
 
 const $ = s => document.querySelector(s);
@@ -1053,11 +1082,11 @@ document.addEventListener('click', e => {
 $('#fileIn').addEventListener('change', e => {
   const f = e.target.files[0]; if (!f) return;
   const rd = new FileReader();
-  rd.onload = () => { try { const o = JSON.parse(rd.result); if (!Array.isArray(o.spans) || !Array.isArray(o.segments)) throw 0;
-      const d = DEFAULT(), had = o.options && o.options.legal; S = Object.assign(d, o, { options: Object.assign(d.options, o.options || {}) });
-      S.options.hl93 = Object.assign(DEFAULT().options.hl93, S.options.hl93); S.options.hs = Object.assign(DEFAULT().options.hs, S.options.hs);
-      S.options.legal = Object.assign(LEGAL_DEF(), had || { on:false });
-      save(); renderInputs(); run(); } catch(err) { alert('That file is not a saved beam model.'); } };
+  if (f.size > 5e6) { alert('That file is over 5 MB: not a saved beam model.'); e.target.value = ''; return; }
+  rd.onerror = () => alert('That file could not be read.');
+  rd.onload = () => { const prev = S;
+    try { S = adopt(checkModel(safeParse(rd.result))); renderInputs(); run(); save(); } // saved only once it renders
+    catch (err) { S = prev; try { renderInputs(); run(); } catch (_) {} alert('That file is not a saved beam model: ' + (err && err.message || 'it could not be read') + '. The beam on screen is unchanged.'); } };
   rd.readAsText(f); e.target.value = '';
 });
 function download(name, text, type) {
@@ -1461,7 +1490,7 @@ function drawBeam() {
 /* ---------- CSV ---------- */
 function exportCSV() {
   if (!RES || RES.errors) { alert('Run a valid analysis first.'); return; }
-  const m = RES.model, fams = RES.families, q = v => `"${String(v).replace(/"/g, '""')}"`;
+  const m = RES.model, fams = RES.families, q = v => { const t = String(v ?? ''); return `"${(/^[=+\-@\t\r]/.test(t) ? "'" : '') + t.replace(/"/g, '""')}"`; }; // text quoted; a leading = + - @ made inert
   const L = [];
   L.push(['Project', q(S.project.name)].join(','), ['Notes', q(S.project.notes)].join(','));
   L.push(['Spans (ft)', ...m.spans].join(','));
@@ -1484,8 +1513,9 @@ function exportCSV() {
   download((S.project.name || 'beam').replace(/[^\w\-]+/g, '_') + '_envelopes.csv', L.join('\r\n'), 'text/csv');
 }
 
-renderInputs();
+try { renderInputs(); } catch (e) { S = DEFAULT(); startNote = 'The saved beam could not be shown, so the example is shown.'; renderInputs(); }
 run();
+if (startNote) { const n = document.createElement('div'); n.className = 'msg warn'; n.setAttribute('role', 'status'); n.textContent = startNote; n.style.margin = '8px max(16px, env(safe-area-inset-left, 0px))'; const h = document.querySelector('header'); if (h) h.after(n); else document.body.prepend(n); }
 })();
 </script>
 <script>
@@ -1502,5 +1532,17 @@ run();
   height();
 })();
 </script>
+<script id="bse-table-labels">/* each input in an editable table is named for its row and column ("Span 2, Length (ft)"), so it can be told apart
+   when moving through the form with a screen reader */
+(() => { const name = el => { if (el.hasAttribute('aria-label') || el.hasAttribute('aria-labelledby') || el.closest('label')) return;
+    const td = el.closest('td'), tr = el.closest('tr'), tb = el.closest('table'); if (!td || !tr || !tb) return;
+    const col = [...tr.children].indexOf(td), hr = tb.tHead && tb.tHead.rows[tb.tHead.rows.length - 1];
+    const ch = hr && hr.cells[col] ? hr.cells[col].textContent.trim() : '';
+    const first = tr.cells[0], rowTxt = first && first !== td && !first.querySelector('input,select,textarea') ? first.textContent.trim() : '';
+    const row = (tb.closest('fieldset') && tb.closest('fieldset').querySelector('legend') ? tb.closest('fieldset').querySelector('legend').firstChild.textContent.trim().replace(/s$/, '') + ' ' : 'Row ') + (rowTxt || (tr.sectionRowIndex + 1));
+    el.setAttribute('aria-label', row + (ch ? ', ' + ch : '')); };
+  const all = () => document.querySelectorAll('table input:not([type=hidden]), table select, table textarea').forEach(name);
+  new MutationObserver(all).observe(document.body, { childList: true, subtree: true }); all();
+})();</script>
 </body>
 </html>

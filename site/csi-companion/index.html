@@ -1,5 +1,6 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://collect.open-dot.org; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://collect.open-dot.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="description" content="Compare CSiBridge results with the Steel 2D Grillage for the same bridge: reactions, cross-frame forces, girder moments and deflections, as a PDF summary.">
 <link rel="canonical" href="https://bridge-se.open-dot.org/csi-companion/">
 <meta property="og:type" content="website">
@@ -168,8 +169,14 @@ label.f input.t{width:100%}
 <style id="bridge-se-theme-style">.bridge-theme-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}</style>
 <script id="bridge-se-theme-init">try{const t=localStorage.getItem("opendot-bridge-se-theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}</script>
 <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebApplication","@id":"https://bridge-se.open-dot.org/csi-companion/#app","name":"CSiBridge Companion","url":"https://bridge-se.open-dot.org/csi-companion/","description":"Compare CSiBridge results with the Steel 2D Grillage for the same bridge: reactions, cross-frame forces, girder moments and deflections, as a PDF summary.","applicationCategory":"DesignApplication","applicationSubCategory":"Bridge structural engineering","operatingSystem":"Any (runs in a web browser)","browserRequirements":"Requires JavaScript","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"license":"https://www.gnu.org/licenses/agpl-3.0.html","isPartOf":{"@id":"https://bridge-se.open-dot.org/#website"},"publisher":{"@id":"https://open-dot.org/#org"},"sameAs":"https://github.com/tjanicke/bridge-se/tree/main/site/csi-companion"},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Open DOT","item":"https://open-dot.org/"},{"@type":"ListItem","position":2,"name":"Bridge SE","item":"https://bridge-se.open-dot.org/"},{"@type":"ListItem","position":3,"name":"CSiBridge Companion","item":"https://bridge-se.open-dot.org/csi-companion/"}]}]}</script>
+<style id="bse-field-line">/* form field borders at 3:1 or more against the page in both themes (WCAG 1.4.11) */
+:root{--field-line:oklch(58% .03 250)}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--field-line:oklch(60% .02 250)}}
+:root[data-theme="dark"]{--field-line:oklch(60% .02 250)}
+input,select,textarea{--line:var(--field-line);--line-2:var(--field-line)}
+</style>
 </head><body>
-<nav class="bridge-nav" aria-label="Breadcrumb"><a href="https://open-dot.org/">Open DOT</a><span>›</span><a href="/">Bridge SE</a><span>›</span>CSiBridge Companion<span aria-hidden="true">·</span><a href="https://github.com/tjanicke/bridge-se/tree/main/site/csi-companion" class="bse-src">Source on GitHub</a></nav>
+<nav class="bridge-nav" aria-label="Breadcrumb"><a href="https://open-dot.org/">Open DOT</a><span>›</span><a href="/">Bridge SE</a><span>›</span>CSiBridge Companion<span aria-hidden="true">·</span><a href="https://github.com/tjanicke/bridge-se/tree/main/site/csi-companion" class="bse-src">Source on GitHub</a><span aria-hidden="true">·</span><a href="https://github.com/tjanicke/bridge-se/blob/main/LICENSE" class="bse-src" title="Copyright (c) 2026 tjanicke (Open DOT). Free software under the GNU AGPL v3.0, provided as is, without warranty.">© 2026 Open DOT · AGPL-3.0, no warranty</a></nav>
 
 <header>
   <div>
@@ -238,7 +245,9 @@ label.f input.t{width:100%}
 </div>
 
 <script id="lg-report">
-/* Standard 14 font metrics (Adobe AFM via ReportLab): widths per 1000 em, WinAnsi codes; Symbol map unicode -> [code, width] */
+/* Standard 14 font metrics: character widths per 1000 em (WinAnsi codes) and a Symbol map unicode -> [code, width], taken
+   unchanged from Adobe's Core 14 AFM files as distributed with ReportLab; only the widths are kept. Adobe's AFM notice and
+   ReportLab's license are in THIRD_PARTY_NOTICES.md in the source repository. */
 var PDF_METRICS = {"w":{"Helvetica":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584,350,556,350,222,556,333,1000,556,556,333,1000,667,333,1000,350,611,350,350,222,222,333,333,350,556,1000,333,1000,500,333,944,350,500,667,278,333,556,556,556,556,260,556,333,737,370,556,584,333,737,333,400,584,333,333,333,556,537,278,333,333,365,556,834,834,834,611,667,667,667,667,667,667,1000,722,667,667,667,667,278,278,278,278,722,722,778,778,778,778,778,584,778,722,722,722,722,667,667,611,556,556,556,556,556,556,889,500,556,556,556,556,278,278,278,278,556,556,556,556,556,556,556,584,611,556,556,556,556,500,556,500],"Helvetica-Bold":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,278,333,474,556,556,889,722,238,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,333,333,584,584,584,611,975,722,722,722,722,667,611,778,722,278,556,722,611,833,722,778,667,778,722,667,611,722,667,944,667,667,611,333,278,333,584,556,333,556,611,556,611,556,333,611,611,278,278,556,278,889,611,611,611,611,389,556,333,611,556,778,556,556,500,389,280,389,584,350,556,350,278,556,500,1000,556,556,333,1000,667,333,1000,350,611,350,350,278,278,500,500,350,556,1000,333,1000,556,333,944,350,500,667,278,333,556,556,556,556,280,556,333,737,370,556,584,333,737,333,400,584,333,333,333,611,556,278,333,333,365,556,834,834,834,611,722,722,722,722,722,722,1000,722,667,667,667,667,278,278,278,278,722,722,778,778,778,778,778,584,778,722,722,722,722,667,667,611,556,556,556,556,556,556,889,556,556,556,556,556,278,278,278,278,611,611,611,611,611,611,611,584,611,611,611,611,611,556,611,556],"Helvetica-Oblique":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584,350,556,350,222,556,333,1000,556,556,333,1000,667,333,1000,350,611,350,350,222,222,333,333,350,556,1000,333,1000,500,333,944,350,500,667,278,333,556,556,556,556,260,556,333,737,370,556,584,333,737,333,400,584,333,333,333,556,537,278,333,333,365,556,834,834,834,611,667,667,667,667,667,667,1000,722,667,667,667,667,278,278,278,278,722,722,778,778,778,778,778,584,778,722,722,722,722,667,667,611,556,556,556,556,556,556,889,500,556,556,556,556,278,278,278,278,556,556,556,556,556,556,556,584,611,556,556,556,556,500,556,500],"Courier":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600]},"win":{"32":32,"33":33,"34":34,"35":35,"36":36,"37":37,"38":38,"39":39,"40":40,"41":41,"42":42,"43":43,"44":44,"45":45,"46":46,"47":47,"48":48,"49":49,"50":50,"51":51,"52":52,"53":53,"54":54,"55":55,"56":56,"57":57,"58":58,"59":59,"60":60,"61":61,"62":62,"63":63,"64":64,"65":65,"66":66,"67":67,"68":68,"69":69,"70":70,"71":71,"72":72,"73":73,"74":74,"75":75,"76":76,"77":77,"78":78,"79":79,"80":80,"81":81,"82":82,"83":83,"84":84,"85":85,"86":86,"87":87,"88":88,"89":89,"90":90,"91":91,"92":92,"93":93,"94":94,"95":95,"96":96,"97":97,"98":98,"99":99,"100":100,"101":101,"102":102,"103":103,"104":104,"105":105,"106":106,"107":107,"108":108,"109":109,"110":110,"111":111,"112":112,"113":113,"114":114,"115":115,"116":116,"117":117,"118":118,"119":119,"120":120,"121":121,"122":122,"123":123,"124":124,"125":125,"126":126,"127":127,"8364":128,"8218":130,"402":131,"8222":132,"8230":133,"8224":134,"8225":135,"710":136,"8240":137,"352":138,"8249":139,"338":140,"381":142,"8216":145,"8217":146,"8220":147,"8221":148,"8226":149,"8211":150,"8212":151,"732":152,"8482":153,"353":154,"8250":155,"339":156,"382":158,"376":159,"160":160,"161":161,"162":162,"163":163,"164":164,"165":165,"166":166,"167":167,"168":168,"169":169,"170":170,"171":171,"172":172,"173":173,"174":174,"175":175,"176":176,"177":177,"178":178,"179":179,"180":180,"181":181,"182":182,"183":183,"184":184,"185":185,"186":186,"187":187,"188":188,"189":189,"190":190,"191":191,"192":192,"193":193,"194":194,"195":195,"196":196,"197":197,"198":198,"199":199,"200":200,"201":201,"202":202,"203":203,"204":204,"205":205,"206":206,"207":207,"208":208,"209":209,"210":210,"211":211,"212":212,"213":213,"214":214,"215":215,"216":216,"217":217,"218":218,"219":219,"220":220,"221":221,"222":222,"223":223,"224":224,"225":225,"226":226,"227":227,"228":228,"229":229,"230":230,"231":231,"232":232,"233":233,"234":234,"235":235,"236":236,"237":237,"238":238,"239":239,"240":240,"241":241,"242":242,"243":243,"244":244,"245":245,"246":246,"247":247,"248":248,"249":249,"250":250,"251":251,"252":252,"253":253,"254":254,"255":255},"sym":{"8704":[34,713],"8707":[36,549],"8715":[39,439],"8727":[42,500],"8722":[45,549],"8773":[64,549],"913":[65,722],"914":[66,667],"935":[67,722],"8710":[68,612],"917":[69,611],"934":[70,763],"915":[71,603],"919":[72,722],"921":[73,333],"977":[74,631],"922":[75,722],"923":[76,686],"924":[77,889],"925":[78,722],"927":[79,722],"928":[80,768],"920":[81,741],"929":[82,556],"931":[83,592],"932":[84,611],"933":[85,690],"962":[86,439],"8486":[87,768],"926":[88,645],"936":[89,795],"918":[90,611],"8756":[92,863],"8869":[94,658],"63717":[96,500],"945":[97,631],"946":[98,549],"967":[99,549],"948":[100,494],"949":[101,439],"966":[102,521],"947":[103,411],"951":[104,603],"953":[105,329],"981":[106,603],"954":[107,549],"955":[108,549],"957":[110,521],"959":[111,549],"960":[112,549],"952":[113,521],"961":[114,549],"963":[115,603],"964":[116,439],"965":[117,576],"982":[118,713],"969":[119,686],"958":[120,493],"968":[121,686],"950":[122,494],"8764":[126,549],"8364":[160,750],"978":[161,620],"8242":[162,247],"8804":[163,549],"8260":[164,167],"8734":[165,713],"9827":[167,753],"9830":[168,753],"9829":[169,753],"9824":[170,753],"8596":[171,1042],"8592":[172,987],"8593":[173,603],"8594":[174,987],"8595":[175,603],"8243":[178,411],"8805":[179,549],"8733":[181,713],"8706":[182,494],"8226":[183,460],"8800":[185,549],"8801":[186,549],"8776":[187,549],"8230":[188,1000],"63718":[189,603],"63719":[190,1000],"8629":[191,658],"8501":[192,823],"8465":[193,686],"8476":[194,795],"8472":[195,987],"8855":[196,768],"8853":[197,768],"8709":[198,823],"8745":[199,768],"8746":[200,768],"8835":[201,713],"8839":[202,713],"8836":[203,713],"8834":[204,713],"8838":[205,713],"8712":[206,713],"8713":[207,713],"8736":[208,768],"8711":[209,713],"63194":[210,790],"63193":[211,790],"63195":[212,890],"8719":[213,823],"8730":[214,549],"8901":[215,250],"8743":[217,603],"8744":[218,603],"8660":[219,1042],"8656":[220,987],"8657":[221,603],"8658":[222,987],"8659":[223,603],"9674":[224,494],"9001":[225,329],"63720":[226,790],"63721":[227,790],"63722":[228,786],"8721":[229,713],"63723":[230,384],"63724":[231,384],"63725":[232,384],"63726":[233,384],"63727":[234,384],"63728":[235,384],"63729":[236,494],"63730":[237,494],"63731":[238,494],"63732":[239,494],"9002":[241,329],"8747":[242,274],"8992":[243,686],"63733":[244,686],"8993":[245,686],"63734":[246,384],"63735":[247,384],"63736":[248,384],"63737":[249,384],"63738":[250,384],"63739":[251,384],"63740":[252,494],"63741":[253,494],"63742":[254,494]}};
 if (typeof module !== 'undefined') module.exports = PDF_METRICS;
 
@@ -360,10 +369,12 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
       }
       objs[pagesId - 1] = ['<< /Type /Pages /Kids [' + kids.map(k => k + ' 0 R').join(' ') + '] /Count ' + kids.length + ' >>'];
       const pdfStr = s => '(' + esc([...String(s)].map(ch => { const u = ch.codePointAt(0); return MET.win[u] != null ? MET.win[u] : 0x3F; })) + ')';
+      // document information (title, subject) as UTF-16BE text, so a title such as “Structure 016–0123” reads correctly
+      const pdfU = s => '<FEFF' + [...String(s)].map(ch => { const u = ch.codePointAt(0); return u > 0xFFFF ? [0xD800 + ((u - 0x10000) >> 10), 0xDC00 + ((u - 0x10000) & 0x3FF)] : [u]; }).flat().map(c => c.toString(16).toUpperCase().padStart(4, '0')).join('') + '>';
       const d = new Date(), pad = v => String(v).padStart(2, '0');
       const date = 'D:' + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds());
-      const infoId = add(['<< /Title ' + pdfStr(this.info.title || '') + ' /Subject ' + pdfStr(this.info.subject || '') + ' /Creator ' + pdfStr(this.info.creator || '') + ' /Producer (Bridge SE report writer) /CreationDate (' + date + ') >>']);
-      const catId = add(['<< /Type /Catalog /Pages ' + pagesId + ' 0 R >>']);
+      const infoId = add(['<< /Title ' + pdfU(this.info.title || '') + ' /Subject ' + pdfU(this.info.subject || '') + ' /Creator ' + pdfU(this.info.creator || '') + ' /Producer (Bridge SE report writer) /CreationDate (' + date + ') >>']);
+      const catId = add(['<< /Type /Catalog /Pages ' + pagesId + ' 0 R /Lang (en-US) >>']); // document language for assistive technology
       // assemble
       const chunks = []; let len = 0; const offs = [];
       const push = x => { const b = typeof x === 'string' ? enc(x) : x; chunks.push(b); len += b.length; };
@@ -1121,37 +1132,54 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
   function zipEntries(b) {
     let e = b.length - 22; while (e >= 0 && u32(b, e) !== 0x06054b50) e--;
     if (e < 0) throw new Error('Not an Excel (.xlsx) file.');
+    // every directory entry and local header is checked to lie inside the file, with the right signature and a method this
+    // page reads (stored or deflated): a damaged or crafted file stops here rather than being read in part
     const n = u16(b, e + 10); let p = u32(b, e + 16); const out = [];
-    const dec = new TextDecoder();
+    if (n > 20000) throw new Error('This workbook has too many parts (' + n + ').');
+    const dec = new TextDecoder(), bad = () => { throw new Error('This .xlsx file is damaged (its zip directory does not match its contents).'); };
     for (let k = 0; k < n; k++) {
+      if (p + 46 > e || u32(b, p) !== 0x02014b50) bad();
       const method = u16(b, p + 10), csize = u32(b, p + 20), L = u16(b, p + 28), X = u16(b, p + 30), C = u16(b, p + 32), off = u32(b, p + 42);
+      if (p + 46 + L > e || off + 30 > e || u32(b, off) !== 0x04034b50) bad();
       const name = dec.decode(b.subarray(p + 46, p + 46 + L)), lo = off + 30 + u16(b, off + 26) + u16(b, off + 28);
+      if (lo + csize > e) bad();
+      if (method !== 0 && method !== 8) throw new Error('This workbook uses a compression this page does not read (' + name + ').');
       out.push({ name, method, data: b.subarray(lo, lo + csize) }); p += 46 + L + X + C;
     }
     return out;
   }
   // text of an entry, in pieces (so a sheet of a few hundred MB is never one string)
+  const MAX_ENTRY = 1.5e9; // characters of one unzipped part
   async function entryText(ent, onChunk) {
     if (ent.method === 0) { onChunk(new TextDecoder().decode(ent.data)); return; }
+    let got = 0;
     if (typeof DecompressionStream === 'undefined') throw new Error('This browser cannot unzip Excel files (no DecompressionStream).');
     const rd = new Blob([ent.data]).stream().pipeThrough(new DecompressionStream('deflate-raw')).pipeThrough(new TextDecoderStream()).getReader();
-    for (;;) { const { value, done } = await rd.read(); if (done) break; if (onChunk(value) === false) { try { await rd.cancel(); } catch (e) { /* stopped early */ } break; } }
+    for (;;) { const { value, done } = await rd.read(); if (done) break; got += value.length;
+      if (got > MAX_ENTRY) { try { await rd.cancel(); } catch (e) { /* stopping */ } throw new Error(ent.name + ' unzips to more than 1.5 billion characters.'); }
+      if (onChunk(value) === false) { try { await rd.cancel(); } catch (e) { /* stopped early */ } break; } }
   }
   const unx = s => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#(\d+);/g, (_, d) => String.fromCharCode(+d)).replace(/&amp;/g, '&');
   async function sharedStrings(ents) {
     const e = ents.find(x => /xl\/sharedStrings\.xml$/i.test(x.name)); if (!e) return [];
-    let s = ''; await entryText(e, c => { s += c; });
-    const out = []; s.replace(/<si>([\s\S]*?)<\/si>/g, (_, si) => { let t = ''; si.replace(/<t[^>]*>([\s\S]*?)<\/t>/g, (__, x) => { t += x; return ''; }); out.push(unx(t)); return ''; });
+    let s = ''; await entryText(e, c => { s += c; if (s.length > 5e8) throw new Error('the shared strings in this workbook are over 500 million characters'); });
+    // a forward reader: each <si> must close before the next opens, so malformed text fails at once instead of being
+    // searched again from every opening tag
+    const out = []; let at = 0;
+    for (;;) { const a = s.indexOf('<si', at); if (a < 0) break; const b = s.indexOf('</si>', a); if (b < 0) throw new Error('the shared strings in this workbook are not complete');
+      const nx = s.indexOf('<si', a + 3); if (nx >= 0 && nx < b && /^<si[\s>]/.test(s.slice(nx, nx + 4))) throw new Error('the shared strings in this workbook are not well formed');
+      const si = s.slice(a, b); let t = ''; si.replace(/<t[^>]*>([^<]*)<\/t>/g, (__, x) => { t += x; return ''; }); out.push(unx(t)); at = b + 5;
+      if (out.length > 5e6) throw new Error('the workbook has more than 5 million shared strings'); }
     return out;
   }
-  const colIdx = ref => { let n = 0; for (let i = 0; i < ref.length; i++) { const c = ref.charCodeAt(i); if (c < 65 || c > 90) break; n = n * 26 + c - 64; } return n - 1; };
+  const colIdx = ref => { let n = 0; for (let i = 0; i < ref.length; i++) { const c = ref.charCodeAt(i); if (c < 65 || c > 90) break; n = n * 26 + c - 64; if (n > 16384) throw new Error('a cell reference is beyond column XFD'); } return n - 1; };
   // every sheet that is a CSiBridge table ("TABLE:  name" in A1, field names in row 2, units in row 3): handler(table) gives
   // a row function (or null to skip the table); rows come as arrays of cell values in field order
   async function readTables(bytes, handler, onProgress) {
     const ents = zipEntries(bytes), sst = await sharedStrings(ents), found = [];
     const sheets = ents.filter(x => /xl\/worksheets\/sheet\d+\.xml$/i.test(x.name)).sort((a, b) => +a.name.match(/(\d+)\.xml$/)[1] - +b.name.match(/(\d+)\.xml$/)[1]);
     for (const sh of sheets) {
-      let buf = '', r = 0, table = null, fields = null, units = null, fn = null, skip = false, n = 0;
+      let buf = '', r = 0, table = null, fields = null, units = null, fn = null, skip = false, n = 0, stopped = false;
       const cells = xml => { const row = []; xml.replace(/<c r="([A-Z]+)\d+"([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g, (_, ref, at, inner) => {
         let v = null; if (inner) { const t = (/\bt="(\w+)"/.exec(at) || [])[1], vm = /<v>([\s\S]*?)<\/v>/.exec(inner);
           if (t === 's') v = vm ? sst[+vm[1]] : null; else if (t === 'inlineStr') { const m = /<t[^>]*>([\s\S]*?)<\/t>/.exec(inner); v = m ? unx(m[1]) : ''; }
@@ -1164,10 +1192,13 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
         fn(cells(xml)); n++; return true; };
       await entryText(sh, chunk => {
         buf += chunk; let i;
-        while ((i = buf.indexOf('</row>')) >= 0) { const s = buf.indexOf('<row', 0); const ok = take(buf.slice(s, i)); buf = buf.slice(i + 6); if (ok === false) return false; }
+        while ((i = buf.indexOf('</row>')) >= 0) { const s = buf.indexOf('<row', 0); const ok = take(buf.slice(s, i)); buf = buf.slice(i + 6); if (ok === false) { stopped = true; return false; } }
+        if (buf.length > 5e7) throw new Error(sh.name + ': a row is over 50 million characters long.');
         if (onProgress && n % 20000 < 200) onProgress(table, n);
         return true;
       });
+      // a sheet that ends inside a row was cut short: its last row would be lost without a word
+      if (!stopped && fn && /<row[\s>]/.test(buf)) throw new Error(sh.name + ' (' + table + ') ends part way through a row: the workbook is incomplete.');
       if (found.length && found[found.length - 1].table === table) found[found.length - 1].rows = n;
       if (skip && !table) found.push({ table: null, sheet: sh.name, used: false });
     }
@@ -1176,6 +1207,16 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
   }
 
   // ---------- collecting the results the map asks for ----------
+  // a companion map from the grillage: its lists and names are checked before the page uses it
+  function checkMap(j) {
+    const arr = (v, what) => { if (!Array.isArray(v)) throw new Error('the map has no ' + what + ' list'); return v; }, str = v => typeof v === 'string' || typeof v === 'number';
+    arr(j.frames, 'cross-frame').forEach((f, i) => { if (!f || !str(f.name)) throw new Error('cross-frame ' + (i + 1) + ' has no name'); });
+    arr(j.bearings, 'bearing').forEach((b, i) => { if (!b || !str(b.joint)) throw new Error('bearing ' + (i + 1) + ' has no joint'); });
+    arr(j.models, 'model').forEach((m, i) => { if (!m || typeof m !== 'object') throw new Error('model ' + (i + 1) + ' is not valid'); arr(m.cases, 'case'); arr(m.cuts, 'girder cut').forEach(c => { if (!c || !Array.isArray(c.segs) || !c.joints || !Array.isArray(c.t)) throw new Error('a girder cut is not valid'); c.segs.forEach(s => arr(s.areas, 'shell')); }); });
+    if (!j.grid || typeof j.grid !== 'object') throw new Error('the map has no grid results');
+    Object.keys(j.grid).forEach(k => { const g = j.grid[k]; if (!g || typeof g.frames !== 'object' || typeof g.reac !== 'object' || typeof g.M !== 'object' || typeof g.w !== 'object') throw new Error('the grid results for ' + k + ' are not complete'); });
+    return j;
+  }
   function newData() { return { frames: new Map(), reac: new Map(), disp: new Map(), shells: new Map(), cases: new Set(), version: '', files: [], conflicts: [], conflictCases: new Set() }; }
   // units the tables may carry, to kip, kip/ft and ft; anything else is refused rather than read as kip and feet
   const UNIT = {
@@ -1194,7 +1235,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     map.models.forEach(m => m.cuts.forEach(c => { dj.add(c.dj); c.segs.forEach(s => s.areas.forEach(a => areas.add(a))); }));
     const S = newData(), errs = [], bad = [];
     const col = (f, n) => f.indexOf(n);
-    const put = (M, k, c, v) => { let o = M.get(k); if (!o) { o = {}; M.set(k, o); } if (!(c in o)) o[c] = v; }; // repeated stations: the first
+    const put = (M, k, c, v) => { let o = M.get(k); if (!o) { o = Object.create(null); M.set(k, o); } if (!(c in o)) o[c] = v; }; // repeated stations: the first; case names are plain keys
     const need = (t, names) => { const miss = names.filter(n => col(t.fields, n) < 0); if (miss.length) { errs.push(t.table + ': no ' + miss.join(', ') + ' column'); return false; } return true; };
     const fac = (t, kind, fld, what) => { const u = t.units[col(t.fields, fld)], k = unitOf(kind, u); if (k == null) errs.push(t.table + ': ' + fld + ' in "' + (u == null ? '' : u) + '" is not a unit this page reads (' + what + ')'); return k; };
     const cell = (t, row, fld, v) => { const x = numOf(v); if (!Number.isFinite(x) && bad.length < 50) bad.push(t.table + ', row ' + row + ': ' + fld + ' "' + (v == null ? '' : v) + '"'); return x; };
@@ -1215,7 +1256,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     if (errs.length || bad.length) throw new Error([...errs, ...(bad.length ? ['cells that are not numbers: ' + bad.slice(0, 3).join('; ') + (bad.length > 3 ? ' and more' : '')] : [])].join('. '));
     // merge: values already read from another workbook stay; a different value is a conflict
     const same = (a, b) => (Array.isArray(a) ? a.every((x, i) => same(x, b[i])) : Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(a), Math.abs(b)));
-    ['frames', 'reac', 'disp', 'shells'].forEach(kind => S[kind].forEach((o, key) => { let d = D[kind].get(key); if (!d) { d = {}; D[kind].set(key, d); }
+    ['frames', 'reac', 'disp', 'shells'].forEach(kind => S[kind].forEach((o, key) => { let d = D[kind].get(key); if (!d) { d = Object.create(null); D[kind].set(key, d); }
       Object.keys(o).forEach(c => { if (!(c in d)) d[c] = o[c]; else if (!same(d[c], o[c])) { if (D.conflicts.length < 200) D.conflicts.push({ kind, key, case: c, was: d[c], now: o[c], file: name }); D.conflictCases.add(c); } }); }));
     S.cases.forEach(c => D.cases.add(c)); if (S.version) D.version = S.version;
     D.files.push({ name, tables: res.found });
@@ -1239,7 +1280,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
   }
   const DEAD = { DC1_STEEL: 1.25, DC1_DECK: 1.25, DC2: 1.25, DW: 1.5, EL_FIT: 1.0 };
   function compare(map, D) {
-    const cases = [], byCase = {};
+    const cases = [], byCase = Object.create(null);
     const conf = D.conflictCases || new Set();
     map.models.forEach(m => m.cases.forEach(c => { if (!map.grid[c]) return; cases.push({ name: c, model: m.which, have: D.cases.has(c) && !conf.has(c), conflict: conf.has(c), mod: m }); }));
     cases.forEach(cc => {
@@ -1363,7 +1404,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     return Fl.finish();
   }
 
-  root.CSC = { zipEntries, readTables, newData, addWorkbook, cutForces, compare, book, desc };
+  root.CSC = { zipEntries, readTables, newData, checkMap, addWorkbook, cutForces, compare, book, desc };
 })(typeof window !== 'undefined' ? window : globalThis);
 </script>
 <script>
@@ -1380,12 +1421,15 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
   async function addFiles(list) {
     for (const f of list) {
       if (/\.json$/i.test(f.name)) {
-        try { const j = JSON.parse(await f.text()); if (j.kind !== 'bridge-se-csi-companion-map') throw new Error('not a companion map (use the …-companion-map.json from the grillage’s CSiBridge zip)');
+        try { if (f.size > 5e7) throw new Error('the file is over 50 MB');
+          const j = JSON.parse(await f.text(), (k, v) => (k === '__proto__' || k === 'constructor' || k === 'prototype' ? undefined : v));
+          if (!j || j.kind !== 'bridge-se-csi-companion-map') throw new Error('not a companion map (use the …-companion-map.json from the grillage’s CSiBridge zip)');
+          C.checkMap(j); // every part checked before it replaces the map and results on screen
           map = j; D = C.newData(); const wb = files.filter(x => x.file); wb.forEach(x => { x.state = 'queued'; x.note = ''; });
           files.splice(0, files.length, { name: f.name, state: 'map: ' + j.name + ', ' + j.frames.length + ' cross-frame members, ' + j.bearings.length + ' bearings, ' + Object.keys(j.grid).length + ' cases' }, ...wb);
           queue = wb.map(x => x.file); }
         catch (e) { files.push({ name: f.name, state: 'not read: ' + e.message }); }
-      } else if (/\.xlsx$/i.test(f.name)) { files.push({ name: f.name, state: map ? 'queued' : 'waiting for the map file', file: f }); if (map) queue.push(f); }
+      } else if (/\.xlsx$/i.test(f.name)) { if (f.size > 1.5e9) { files.push({ name: f.name, state: 'not read: over 1.5 GB' }); continue; } if (files.filter(x => x.file).length >= 30) { files.push({ name: f.name, state: 'not read: 30 workbooks at most' }); continue; } files.push({ name: f.name, state: map ? 'queued' : 'waiting for the map file', file: f }); if (map) queue.push(f); }
       else files.push({ name: f.name, state: 'skipped (not .json or .xlsx)' });
     }
     drawFiles(); run();
@@ -1451,14 +1495,19 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     catch (e) { st.textContent = 'Could not build the PDF: ' + e.message; console.error(e); }
     b.removeAttribute('aria-busy');
   }));
+  // one CSV field: numbers as they are; text quoted when it holds a comma, quote or line break, and a leading = + - @ or tab
+  // made inert with an apostrophe so a spreadsheet does not run it as a formula
+  const csvCell = v => { if (v == null || (typeof v === 'number' && !isFinite(v))) return ''; if (typeof v === 'number') return String(v);
+    const t = String(v); if (/^-?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(t)) return t;
+    const u = /^[=+\-@\t\r]/.test(t) ? "'" + t : t; return /[",\r\n]/.test(u) || /^\s|\s$/.test(u) ? '"' + u.replace(/"/g, '""') + '"' : u; };
   $('#btnCsv').addEventListener('click', () => {
     if (!R) return; const L = ['kind,case,item,girders_or_point,csibridge,grid'];
     Object.values(R.byCase).filter(c => c.have).forEach(c => {
-      c.frames.forEach(x => L.push(['member', c.name, x.f.name, x.f.bay, x.csi, x.grid].join(',')));
-      c.reac.forEach(x => L.push(['reaction', c.name, x.b.g + ' ' + x.b.support, '', x.csi, x.grid].join(',')));
-      c.cuts.forEach(x => { L.push(['moment', c.name, x.c.g, x.c.label, x.Mc, x.Mg].join(',')); L.push(['deflection_in', c.name, x.c.g, x.c.label, x.wc, x.wg].join(',')); });
+      c.frames.forEach(x => L.push(['member', c.name, x.f.name, x.f.bay, x.csi, x.grid].map(csvCell).join(',')));
+      c.reac.forEach(x => L.push(['reaction', c.name, x.b.g + ' ' + x.b.support, '', x.csi, x.grid].map(csvCell).join(',')));
+      c.cuts.forEach(x => { L.push(['moment', c.name, x.c.g, x.c.label, x.Mc, x.Mg].map(csvCell).join(',')); L.push(['deflection_in', c.name, x.c.g, x.c.label, x.wc, x.wg].map(csvCell).join(',')); });
     });
-    download(base() + '_csibridge-companion.csv', L.join('\r\n').replace(/,null|,undefined/g, ','), 'text/csv');
+    download(base() + '_csibridge-companion.csv', L.join('\r\n'), 'text/csv');
   });
   refresh();
 })();

@@ -1,5 +1,6 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://collect.open-dot.org; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://collect.open-dot.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>About Bridge SE | Open DOT</title>
 <link rel="icon" type="image/png" href="/assets/bridge-se-logo.png">
 <meta name="description" content="About Bridge SE: free, open-source bridge structural engineering check tools that run in your browser. How they work, how they are checked, and their limits.">
@@ -119,15 +120,16 @@ h1{font:600 clamp(32px,4.4vw,46px)/1.08 var(--f-head);letter-spacing:-.015em;mar
 </ul></section>
 
 <section><h2>Your data stays in your browser</h2>
-<p>Every calculation runs in your web browser. Inputs are saved only in your own browser’s local storage, so a model is there when you come back on the same device. Nothing you enter, and no result, is sent to a server.</p>
-<p>The site uses basic, cookie-free web analytics to count page visits and which tool features are used, such as running a check or printing a report. It never collects your inputs or results.</p></section>
+<p>Every calculation runs in your web browser. Nothing you enter, and no result, is sent to a server. Most tools save their inputs in your own browser’s local storage, so a model is there when you come back on the same device and browser; the CSiBridge Companion keeps only its report fields, and its workbooks must be dropped again after a reload. A private window, or a browser that blocks storage, saves nothing.</p>
+<p>On a shared computer, anyone using the same browser account will see the saved models. Clear them when you are done: <button type="button" id="clearSaved">Clear saved Bridge SE data</button> <span id="clearMsg" role="status"></span></p>
+<p>Loading a page also requests fonts from Google Fonts and the analytics script from collect.open-dot.org, which see ordinary connection details such as your IP address and browser. The analytics are cookie-free: they count page visits and which tool features are used, as the tool name and a fixed action word such as “Save” or “Run”. They never collect your inputs or results. Each page limits what it may load and where it may send data with a content security policy.</p></section>
 
 <section><h2>Open source</h2>
 <p>The complete source code for every module is public on GitHub at <a href="https://github.com/tjanicke/bridge-se">github.com/tjanicke/bridge-se</a>, under the <a href="https://github.com/tjanicke/bridge-se/blob/main/LICENSE">GNU Affero General Public License v3.0</a> (AGPL-3.0). You may use, study, change and share it. If you run a changed version as a website or service for other people, you must publish your changed source code under the same license, so Bridge SE and everything built from it stay open and free.</p>
 <p>Engineers can read exactly how a result is calculated. If you find an error or have a suggestion, open an issue on GitHub or email <a href="mailto:admin@open-dot.org">admin@open-dot.org</a>.</p></section>
 
 <section><h2>How the modules are checked</h2>
-<p>Modules are developed with the help of AI coding assistants. Before a module or an update is published, it is checked against hand calculations, published design examples and independent solvers, and reviewed in an independent audit. Each module’s method notes list its assumptions, limits and the code articles it follows.</p></section>
+<p>Modules are developed with the help of AI coding assistants. Every change runs an automated test suite of hand calculations, published design examples and independent solvers before it is published; it covers every module, some (the culvert and lap splices) only in part, and those are also compared against the IDOT standard designs, ASTM tables and the Iowa DOT workbook. The modules have also had an independent audit, and its findings were corrected. Each module’s method notes list its assumptions, limits and the code articles it follows.</p></section>
 
 <section class="card note"><h2>Engineering use and limits</h2>
 <p>Bridge SE tools are aids for checking, study and preliminary work. They are <strong>not a substitute for professional engineering judgment</strong>, and they do not seal, certify or approve a design or rating.</p>
@@ -141,6 +143,7 @@ h1{font:600 clamp(32px,4.4vw,46px)/1.08 var(--f-head);letter-spacing:-.015em;mar
 <p>The modules cite AASHTO, ASTM and Illinois DOT publications by article number. They do not reproduce copyrighted specification text; you will need your own copies of the governing codes.</p>
 <p>Bridge SE is an independent project. It is not affiliated with or endorsed by AASHTO, ASTM, FHWA, IDOT or any other agency or employer. All tools are free to use.</p></section>
 </main>
+<script>(function(){const b=document.getElementById('clearSaved'),m=document.getElementById('clearMsg');if(!b)return;let armed=null;b.addEventListener('click',()=>{if(!armed){b.textContent='Click again to clear';armed=setTimeout(()=>{b.textContent='Clear saved Bridge SE data';armed=null;},4000);return;}clearTimeout(armed);armed=null;b.textContent='Clear saved Bridge SE data';try{const n=localStorage.length;localStorage.clear();sessionStorage.clear();m.textContent=n?'Cleared '+n+' saved item'+(n>1?'s':'')+'.':'Nothing was saved.';}catch(e){m.textContent='This browser blocks storage, so nothing is saved.';}});})();</script>
 <footer class="foot"><div><b>Bridge SE</b>Study and check tools for licensed engineers; the governing specification and engineering judgment control.</div><div><b>Site</b><ul><li><a href="/about/">About Bridge SE</a></li><li><a href="/llms.txt">llms.txt</a></li></ul></div><div><b>Source</b><ul><li><a href="https://github.com/tjanicke/bridge-se">GitHub</a></li><li><a href="https://github.com/tjanicke/bridge-se/blob/main/LICENSE">AGPL-3.0 license</a></li></ul></div><div><b>Open DOT</b><ul><li><a href="https://open-dot.org/">Open DOT tools</a></li><li><a href="https://open-dot.org/about.html">About Open DOT</a></li></ul></div></footer>
 </div><script>(function(){const b=document.getElementById('themeSwitch'),r=document.documentElement,mq=window.matchMedia('(prefers-color-scheme: dark)');
 const cur=()=>r.dataset.theme||(mq.matches?'dark':'light');const set=()=>{const d=cur()==='dark';b.textContent=d?'Light mode':'Dark mode';b.setAttribute('aria-label',d?'Switch to light mode':'Switch to dark mode')};

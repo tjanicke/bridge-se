@@ -1,5 +1,6 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://collect.open-dot.org; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://collect.open-dot.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="description" content="Free grid analysis of curved, skewed and flared steel I-girder bridges: staged dead load, HL-93, AASHTO LRFD checks, cross-frame forces, CSiBridge export.">
 <link rel="canonical" href="https://bridge-se.open-dot.org/steel-2d-grillage/">
 <meta property="og:type" content="website">
@@ -156,8 +157,14 @@ a{color:var(--accent)}
 <style id="bridge-se-theme-style">.bridge-theme-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}</style>
 <script id="bridge-se-theme-init">try{const t=localStorage.getItem("opendot-bridge-se-theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}</script>
 <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebApplication","@id":"https://bridge-se.open-dot.org/steel-2d-grillage/#app","name":"Steel 2D Grillage","url":"https://bridge-se.open-dot.org/steel-2d-grillage/","description":"Free grid analysis of curved, skewed and flared steel I-girder bridges: staged dead load, HL-93, AASHTO LRFD checks, cross-frame forces, CSiBridge export.","applicationCategory":"DesignApplication","applicationSubCategory":"Bridge structural engineering","operatingSystem":"Any (runs in a web browser)","browserRequirements":"Requires JavaScript","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"license":"https://www.gnu.org/licenses/agpl-3.0.html","isPartOf":{"@id":"https://bridge-se.open-dot.org/#website"},"publisher":{"@id":"https://open-dot.org/#org"},"sameAs":"https://github.com/tjanicke/bridge-se/tree/main/site/steel-2d-grillage"},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Open DOT","item":"https://open-dot.org/"},{"@type":"ListItem","position":2,"name":"Bridge SE","item":"https://bridge-se.open-dot.org/"},{"@type":"ListItem","position":3,"name":"Steel 2D Grillage","item":"https://bridge-se.open-dot.org/steel-2d-grillage/"}]}]}</script>
+<style id="bse-field-line">/* form field borders at 3:1 or more against the page in both themes (WCAG 1.4.11) */
+:root{--field-line:oklch(58% .03 250)}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--field-line:oklch(60% .02 250)}}
+:root[data-theme="dark"]{--field-line:oklch(60% .02 250)}
+input,select,textarea{--line:var(--field-line);--line-2:var(--field-line)}
+</style>
 </head><body>
-<nav class="bridge-nav" aria-label="Breadcrumb"><a href="https://open-dot.org/">Open DOT</a><span>›</span><a href="/">Bridge SE</a><span>›</span>Steel 2D Grillage<span aria-hidden="true">·</span><a href="https://github.com/tjanicke/bridge-se/tree/main/site/steel-2d-grillage" class="bse-src">Source on GitHub</a></nav>
+<nav class="bridge-nav" aria-label="Breadcrumb"><a href="https://open-dot.org/">Open DOT</a><span>›</span><a href="/">Bridge SE</a><span>›</span>Steel 2D Grillage<span aria-hidden="true">·</span><a href="https://github.com/tjanicke/bridge-se/tree/main/site/steel-2d-grillage" class="bse-src">Source on GitHub</a><span aria-hidden="true">·</span><a href="https://github.com/tjanicke/bridge-se/blob/main/LICENSE" class="bse-src" title="Copyright (c) 2026 tjanicke (Open DOT). Free software under the GNU AGPL v3.0, provided as is, without warranty.">© 2026 Open DOT · AGPL-3.0, no warranty</a></nav>
 
 <header>
   <div>
@@ -501,11 +508,14 @@ a{color:var(--accent)}
   // ---------- FE: support-displacement shapes (Müller-Breslau reaction influence lines) ----------
   function solveDense(A, B) { // A n×n (array of Float64Array), B n×m ; returns X
     const n = A.length, m = B[0].length;
+    // a pivot that is zero, not finite, or negligible against the largest stiffness means the beam is not stable as entered
+    let scale = 0; for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) { const v = Math.abs(A[r][k]); if (!isFinite(v)) throw new Error('The stiffness is not a number: check the spans and section properties.'); if (v > scale) scale = v; }
     for (let c = 0; c < n; c++) {
       let p = c, mx = Math.abs(A[c][c]);
       for (let r = c + 1; r < n; r++) if (Math.abs(A[r][c]) > mx) { mx = Math.abs(A[r][c]); p = r; }
       if (p !== c) { [A[p], A[c]] = [A[c], A[p]]; [B[p], B[c]] = [B[c], B[p]]; }
       const piv = A[c][c];
+      if (!(Math.abs(piv) > 1e-12 * scale)) throw new Error('The girder is not stable as entered (singular stiffness): check the supports, spans and section properties.');
       for (let r = c + 1; r < n; r++) {
         const f = A[r][c] / piv; if (f === 0) continue;
         const Ar = A[r], Ac = A[c];
@@ -519,6 +529,7 @@ a{color:var(--accent)}
         let s = B[r][k];
         for (let j = r + 1; j < n; j++) s -= A[r][j] * X[j][k];
         X[r][k] = s / A[r][r];
+        if (!isFinite(X[r][k])) throw new Error('The analysis gave a result that is not a number: check the spans and section properties.');
       }
     }
     return X;
@@ -3644,7 +3655,9 @@ a{color:var(--accent)}
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 </script>
 <script id="lg-report">
-/* Standard 14 font metrics (Adobe AFM via ReportLab): widths per 1000 em, WinAnsi codes; Symbol map unicode -> [code, width] */
+/* Standard 14 font metrics: character widths per 1000 em (WinAnsi codes) and a Symbol map unicode -> [code, width], taken
+   unchanged from Adobe's Core 14 AFM files as distributed with ReportLab; only the widths are kept. Adobe's AFM notice and
+   ReportLab's license are in THIRD_PARTY_NOTICES.md in the source repository. */
 var PDF_METRICS = {"w":{"Helvetica":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584,350,556,350,222,556,333,1000,556,556,333,1000,667,333,1000,350,611,350,350,222,222,333,333,350,556,1000,333,1000,500,333,944,350,500,667,278,333,556,556,556,556,260,556,333,737,370,556,584,333,737,333,400,584,333,333,333,556,537,278,333,333,365,556,834,834,834,611,667,667,667,667,667,667,1000,722,667,667,667,667,278,278,278,278,722,722,778,778,778,778,778,584,778,722,722,722,722,667,667,611,556,556,556,556,556,556,889,500,556,556,556,556,278,278,278,278,556,556,556,556,556,556,556,584,611,556,556,556,556,500,556,500],"Helvetica-Bold":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,278,333,474,556,556,889,722,238,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,333,333,584,584,584,611,975,722,722,722,722,667,611,778,722,278,556,722,611,833,722,778,667,778,722,667,611,722,667,944,667,667,611,333,278,333,584,556,333,556,611,556,611,556,333,611,611,278,278,556,278,889,611,611,611,611,389,556,333,611,556,778,556,556,500,389,280,389,584,350,556,350,278,556,500,1000,556,556,333,1000,667,333,1000,350,611,350,350,278,278,500,500,350,556,1000,333,1000,556,333,944,350,500,667,278,333,556,556,556,556,280,556,333,737,370,556,584,333,737,333,400,584,333,333,333,611,556,278,333,333,365,556,834,834,834,611,722,722,722,722,722,722,1000,722,667,667,667,667,278,278,278,278,722,722,778,778,778,778,778,584,778,722,722,722,722,667,667,611,556,556,556,556,556,556,889,556,556,556,556,556,278,278,278,278,611,611,611,611,611,611,611,584,611,611,611,611,611,556,611,556],"Helvetica-Oblique":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584,350,556,350,222,556,333,1000,556,556,333,1000,667,333,1000,350,611,350,350,222,222,333,333,350,556,1000,333,1000,500,333,944,350,500,667,278,333,556,556,556,556,260,556,333,737,370,556,584,333,737,333,400,584,333,333,333,556,537,278,333,333,365,556,834,834,834,611,667,667,667,667,667,667,1000,722,667,667,667,667,278,278,278,278,722,722,778,778,778,778,778,584,778,722,722,722,722,667,667,611,556,556,556,556,556,556,889,500,556,556,556,556,278,278,278,278,556,556,556,556,556,556,556,584,611,556,556,556,556,500,556,500],"Courier":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600]},"win":{"32":32,"33":33,"34":34,"35":35,"36":36,"37":37,"38":38,"39":39,"40":40,"41":41,"42":42,"43":43,"44":44,"45":45,"46":46,"47":47,"48":48,"49":49,"50":50,"51":51,"52":52,"53":53,"54":54,"55":55,"56":56,"57":57,"58":58,"59":59,"60":60,"61":61,"62":62,"63":63,"64":64,"65":65,"66":66,"67":67,"68":68,"69":69,"70":70,"71":71,"72":72,"73":73,"74":74,"75":75,"76":76,"77":77,"78":78,"79":79,"80":80,"81":81,"82":82,"83":83,"84":84,"85":85,"86":86,"87":87,"88":88,"89":89,"90":90,"91":91,"92":92,"93":93,"94":94,"95":95,"96":96,"97":97,"98":98,"99":99,"100":100,"101":101,"102":102,"103":103,"104":104,"105":105,"106":106,"107":107,"108":108,"109":109,"110":110,"111":111,"112":112,"113":113,"114":114,"115":115,"116":116,"117":117,"118":118,"119":119,"120":120,"121":121,"122":122,"123":123,"124":124,"125":125,"126":126,"127":127,"8364":128,"8218":130,"402":131,"8222":132,"8230":133,"8224":134,"8225":135,"710":136,"8240":137,"352":138,"8249":139,"338":140,"381":142,"8216":145,"8217":146,"8220":147,"8221":148,"8226":149,"8211":150,"8212":151,"732":152,"8482":153,"353":154,"8250":155,"339":156,"382":158,"376":159,"160":160,"161":161,"162":162,"163":163,"164":164,"165":165,"166":166,"167":167,"168":168,"169":169,"170":170,"171":171,"172":172,"173":173,"174":174,"175":175,"176":176,"177":177,"178":178,"179":179,"180":180,"181":181,"182":182,"183":183,"184":184,"185":185,"186":186,"187":187,"188":188,"189":189,"190":190,"191":191,"192":192,"193":193,"194":194,"195":195,"196":196,"197":197,"198":198,"199":199,"200":200,"201":201,"202":202,"203":203,"204":204,"205":205,"206":206,"207":207,"208":208,"209":209,"210":210,"211":211,"212":212,"213":213,"214":214,"215":215,"216":216,"217":217,"218":218,"219":219,"220":220,"221":221,"222":222,"223":223,"224":224,"225":225,"226":226,"227":227,"228":228,"229":229,"230":230,"231":231,"232":232,"233":233,"234":234,"235":235,"236":236,"237":237,"238":238,"239":239,"240":240,"241":241,"242":242,"243":243,"244":244,"245":245,"246":246,"247":247,"248":248,"249":249,"250":250,"251":251,"252":252,"253":253,"254":254,"255":255},"sym":{"8704":[34,713],"8707":[36,549],"8715":[39,439],"8727":[42,500],"8722":[45,549],"8773":[64,549],"913":[65,722],"914":[66,667],"935":[67,722],"8710":[68,612],"917":[69,611],"934":[70,763],"915":[71,603],"919":[72,722],"921":[73,333],"977":[74,631],"922":[75,722],"923":[76,686],"924":[77,889],"925":[78,722],"927":[79,722],"928":[80,768],"920":[81,741],"929":[82,556],"931":[83,592],"932":[84,611],"933":[85,690],"962":[86,439],"8486":[87,768],"926":[88,645],"936":[89,795],"918":[90,611],"8756":[92,863],"8869":[94,658],"63717":[96,500],"945":[97,631],"946":[98,549],"967":[99,549],"948":[100,494],"949":[101,439],"966":[102,521],"947":[103,411],"951":[104,603],"953":[105,329],"981":[106,603],"954":[107,549],"955":[108,549],"957":[110,521],"959":[111,549],"960":[112,549],"952":[113,521],"961":[114,549],"963":[115,603],"964":[116,439],"965":[117,576],"982":[118,713],"969":[119,686],"958":[120,493],"968":[121,686],"950":[122,494],"8764":[126,549],"8364":[160,750],"978":[161,620],"8242":[162,247],"8804":[163,549],"8260":[164,167],"8734":[165,713],"9827":[167,753],"9830":[168,753],"9829":[169,753],"9824":[170,753],"8596":[171,1042],"8592":[172,987],"8593":[173,603],"8594":[174,987],"8595":[175,603],"8243":[178,411],"8805":[179,549],"8733":[181,713],"8706":[182,494],"8226":[183,460],"8800":[185,549],"8801":[186,549],"8776":[187,549],"8230":[188,1000],"63718":[189,603],"63719":[190,1000],"8629":[191,658],"8501":[192,823],"8465":[193,686],"8476":[194,795],"8472":[195,987],"8855":[196,768],"8853":[197,768],"8709":[198,823],"8745":[199,768],"8746":[200,768],"8835":[201,713],"8839":[202,713],"8836":[203,713],"8834":[204,713],"8838":[205,713],"8712":[206,713],"8713":[207,713],"8736":[208,768],"8711":[209,713],"63194":[210,790],"63193":[211,790],"63195":[212,890],"8719":[213,823],"8730":[214,549],"8901":[215,250],"8743":[217,603],"8744":[218,603],"8660":[219,1042],"8656":[220,987],"8657":[221,603],"8658":[222,987],"8659":[223,603],"9674":[224,494],"9001":[225,329],"63720":[226,790],"63721":[227,790],"63722":[228,786],"8721":[229,713],"63723":[230,384],"63724":[231,384],"63725":[232,384],"63726":[233,384],"63727":[234,384],"63728":[235,384],"63729":[236,494],"63730":[237,494],"63731":[238,494],"63732":[239,494],"9002":[241,329],"8747":[242,274],"8992":[243,686],"63733":[244,686],"8993":[245,686],"63734":[246,384],"63735":[247,384],"63736":[248,384],"63737":[249,384],"63738":[250,384],"63739":[251,384],"63740":[252,494],"63741":[253,494],"63742":[254,494]}};
 if (typeof module !== 'undefined') module.exports = PDF_METRICS;
 
@@ -3766,10 +3779,12 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
       }
       objs[pagesId - 1] = ['<< /Type /Pages /Kids [' + kids.map(k => k + ' 0 R').join(' ') + '] /Count ' + kids.length + ' >>'];
       const pdfStr = s => '(' + esc([...String(s)].map(ch => { const u = ch.codePointAt(0); return MET.win[u] != null ? MET.win[u] : 0x3F; })) + ')';
+      // document information (title, subject) as UTF-16BE text, so a title such as “Structure 016–0123” reads correctly
+      const pdfU = s => '<FEFF' + [...String(s)].map(ch => { const u = ch.codePointAt(0); return u > 0xFFFF ? [0xD800 + ((u - 0x10000) >> 10), 0xDC00 + ((u - 0x10000) & 0x3FF)] : [u]; }).flat().map(c => c.toString(16).toUpperCase().padStart(4, '0')).join('') + '>';
       const d = new Date(), pad = v => String(v).padStart(2, '0');
       const date = 'D:' + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds());
-      const infoId = add(['<< /Title ' + pdfStr(this.info.title || '') + ' /Subject ' + pdfStr(this.info.subject || '') + ' /Creator ' + pdfStr(this.info.creator || '') + ' /Producer (Bridge SE report writer) /CreationDate (' + date + ') >>']);
-      const catId = add(['<< /Type /Catalog /Pages ' + pagesId + ' 0 R >>']);
+      const infoId = add(['<< /Title ' + pdfU(this.info.title || '') + ' /Subject ' + pdfU(this.info.subject || '') + ' /Creator ' + pdfU(this.info.creator || '') + ' /Producer (Bridge SE report writer) /CreationDate (' + date + ') >>']);
+      const catId = add(['<< /Type /Catalog /Pages ' + pagesId + ' 0 R /Lang (en-US) >>']); // document language for assistive technology
       // assemble
       const chunks = []; let len = 0; const offs = [];
       const push = x => { const b = typeof x === 'string' ? enc(x) : x; chunks.push(b); len += b.length; };
@@ -4950,7 +4965,8 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
   // ---------- DXF reader: lines, polylines (with bulges) and arcs by layer ----------
   function readDXF(text) {
     const L = text.split(/\r?\n/), pairs = [];
-    for (let i = 0; i + 1 < L.length; i += 2) pairs.push([parseInt(L[i].trim(), 10), L[i + 1].replace(/\s+$/, '')]);
+    if (L.length > 4e6) throw new Error('The drawing is too large (over 2 million entries): export only the framing layers.');
+    for (let i = 0; i + 1 < L.length; i += 2) pairs.push([parseInt(L[i].trim(), 10), L[i + 1].trimEnd()]);
     let units = 0; const ents = [];
     let i = 0, section = null;
     const read = () => { const e = { type: pairs[i][1], g: [] }; i++; while (i < pairs.length && pairs[i][0] !== 0) { e.g.push(pairs[i]); i++; } return e; };
@@ -4965,6 +4981,12 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     const out = []; let k = 0;
     const gv = (e, code) => { const q = e.g.find(p => p[0] === code); return q ? q[1] : undefined; };
     const gn = (e, code, d = 0) => { const q = gv(e, code); return q === undefined ? d : +q; };
+    // coordinates must be present and finite, and the drawing is held to a bounded number of entities and points
+    if (ents.length > 2e5) throw new Error('The drawing has ' + ents.length + ' entities (more than 200,000): export only the framing layers.');
+    let nPts = 0; const MAXP = 2e6;
+    const need = (e, codes) => codes.map(c => { const v = gv(e, c), x = +v; if (v === undefined || String(v).trim() === '' || !isFinite(x)) throw new Error('Entity ' + (k + 1) + ' (' + e.type + ') has no finite value for group code ' + c + '.'); return x; });
+    const count = n => { nPts += n; if (nPts > MAXP) throw new Error('The drawing makes more than 2 million points: export only the framing layers.'); };
+    const fin = (v, what) => { if (!isFinite(v)) throw new Error('Entity ' + (k + 1) + ' has a ' + what + ' that is not a finite number.'); return v; };
     const bulgePts = (a, b, bulge) => { // arc from a to b with the DXF bulge, as points
       if (!bulge) return [b];
       const th = 4 * Math.atan(bulge), c = dist(a, b), R = c / (2 * Math.sin(Math.abs(th) / 2)), n = Math.max(2, Math.ceil(Math.abs(th) / (2 * D2R)));
@@ -4976,23 +4998,26 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     };
     while (k < ents.length) {
       const e = ents[k], layer = gv(e, 8) || '0';
-      if (e.type === 'LINE') out.push({ layer, pts: [[gn(e, 10), gn(e, 20)], [gn(e, 11), gn(e, 21)]] });
+      if (e.type === 'LINE') { const [x0, y0, x1, y1] = need(e, [10, 20, 11, 21]); count(2); out.push({ layer, pts: [[x0, y0], [x1, y1]] }); }
       else if (e.type === 'ARC') {
-        const c = [gn(e, 10), gn(e, 20)], R = gn(e, 40); let a0 = gn(e, 50) * D2R, a1 = gn(e, 51) * D2R; if (a1 <= a0) a1 += 2 * Math.PI;
-        const n = Math.max(2, Math.ceil((a1 - a0) / (2 * D2R))), pts = [];
+        const [cx, cy, R, d0, d1] = need(e, [10, 20, 40, 50, 51]), c = [cx, cy]; if (!(R > 0)) throw new Error('Entity ' + (k + 1) + ' (ARC) has a radius that is not positive.');
+        // angles in degrees, reduced to one turn: an arc is at most a full circle
+        let a0 = (((d0 % 360) + 360) % 360) * D2R, a1 = (((d1 % 360) + 360) % 360) * D2R; if (a1 <= a0) a1 += 2 * Math.PI;
+        const n = Math.max(2, Math.ceil((a1 - a0) / (2 * D2R))), pts = []; count(n + 1);
         for (let j = 0; j <= n; j++) { const t = a0 + (a1 - a0) * j / n; pts.push([c[0] + R * Math.cos(t), c[1] + R * Math.sin(t)]); }
         out.push({ layer, pts });
       } else if (e.type === 'LWPOLYLINE') {
-        const xs = e.g.filter(p => p[0] === 10).map(p => +p[1]), ys = e.g.filter(p => p[0] === 20).map(p => +p[1]);
+        const xs = e.g.filter(p => p[0] === 10).map(p => fin(+p[1], 'vertex x')), ys = e.g.filter(p => p[0] === 20).map(p => fin(+p[1], 'vertex y'));
+        if (xs.length !== ys.length) throw new Error('Entity ' + (k + 1) + ' (LWPOLYLINE) has ' + xs.length + ' x and ' + ys.length + ' y coordinates.'); count(xs.length * 4);
         // bulges follow their vertex (code 42 after a 10/20 pair)
-        const bl = []; let vi = -1; e.g.forEach(p => { if (p[0] === 10) { vi++; bl[vi] = 0; } else if (p[0] === 42 && vi >= 0) bl[vi] = +p[1]; });
+        const bl = []; let vi = -1; e.g.forEach(p => { if (p[0] === 10) { vi++; bl[vi] = 0; } else if (p[0] === 42 && vi >= 0) bl[vi] = fin(+p[1], 'bulge'); });
         const closed = (gn(e, 70) & 1) === 1, V = xs.map((x, j) => [x, ys[j]]);
         if (closed && V.length > 1) V.push(V[0]);
         const pts = [V[0]]; for (let j = 1; j < V.length; j++) pts.push(...bulgePts(V[j - 1], V[j], bl[j - 1] || 0));
         if (V.length > 1) out.push({ layer, pts });
       } else if (e.type === 'POLYLINE') {
         const V = [], bl = []; let j = k + 1;
-        while (j < ents.length && ents[j].type === 'VERTEX') { V.push([gn(ents[j], 10), gn(ents[j], 20)]); bl.push(gn(ents[j], 42)); j++; }
+        while (j < ents.length && ents[j].type === 'VERTEX') { const [vx, vy] = need(ents[j], [10, 20]); V.push([vx, vy]); bl.push(fin(gn(ents[j], 42), 'bulge')); count(4); j++; }
         if ((gn(e, 70) & 1) === 1 && V.length > 1) { V.push(V[0]); bl.push(0); }
         const pts = [V[0]]; for (let q = 1; q < V.length; q++) pts.push(...bulgePts(V[q - 1], V[q], bl[q - 1] || 0));
         if (V.length > 1) out.push({ layer, pts });
@@ -5000,7 +5025,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
       }
       k++;
     }
-    const layers = {}; out.forEach(o => { layers[o.layer] = (layers[o.layer] || 0) + 1; });
+    const layers = Object.create(null); out.forEach(o => { layers[o.layer] = (layers[o.layer] || 0) + 1; }); // layer names are plain keys
     return { units, entities: out, layers };
   }
   // DXF entities to an x-y framing input. map: { layerName: 'girder'|'support'|'diaphragm'|'crossframe'|'ignore' }
@@ -5159,7 +5184,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
       }
       let d = a[pi + i];
       for (let k = ti; k < i; k++) { const l = a[pi + k] / a[ptr[k] + (k - top[k])]; d -= l * a[pi + k]; a[pi + k] = l; }
-      if (!(Math.abs(d) > 1e-12)) throw new Error('The grid is unstable at degree of freedom ' + i + ' (a girder or part of the framing is not held).');
+      if (!(Math.abs(d) > 1e-12) || !isFinite(d)) throw new Error('The grid is unstable at degree of freedom ' + i + ' (a girder or part of the framing is not held).');
       a[pi + i] = d;
     }
   };
@@ -5351,7 +5376,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     const n = M.length, A = M.map((r, i) => [...r, ...Array.from({ length: n }, (_, j) => (i === j ? 1 : 0))]);
     for (let c = 0; c < n; c++) {
       let p = c; for (let r = c + 1; r < n; r++) if (Math.abs(A[r][c]) > Math.abs(A[p][c])) p = r;
-      if (Math.abs(A[p][c]) < 1e-14) throw new Error('A cross-frame is unstable as drawn (check its members).');
+      if (!(Math.abs(A[p][c]) >= 1e-14) || !isFinite(A[p][c])) throw new Error('A cross-frame is unstable as drawn (check its members).');
       [A[c], A[p]] = [A[p], A[c]]; const d = A[c][c]; for (let j = 0; j < 2 * n; j++) A[c][j] /= d;
       for (let r = 0; r < n; r++) if (r !== c) { const f = A[r][c]; if (f) for (let j = 0; j < 2 * n; j++) A[r][j] -= f * A[c][j]; }
     }
@@ -6769,7 +6794,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     // ---- title block
     Fl.doc.text(Fl.m.l, 50, 'STEEL 2D GRILLAGE', { font: 'B', size: 9, color: Fl.pal.accent });
     Fl.y = 58; Fl.doc.text(Fl.m.l, Fl.y + 18, titleTxt, { font: 'B', size: 17, color: Fl.pal.ink }); Fl.y += 30;
-    Fl.doc.text(Fl.m.l, Fl.y + 9, ED + ' · 2D grid analysis, staged dead load, HL-93 influence surfaces', { size: 9, color: Fl.pal.mute }); Fl.y += 18;
+    Fl.doc.text(Fl.m.l, Fl.y + 9, ED + ' · 2D grid analysis, staged dead load, ' + (LL && LL.ped ? 'pedestrian live load' : 'HL-93') + ' influence surfaces', { size: 9, color: Fl.pal.mute }); Fl.y += 18;
     const tb = [['Structure number', meta.structure || ''], ['Bridge / feature', meta.bridge || ''], ['Location', meta.location || ''], ['Framing', meta.framing || framingLine(F)]];
     Fl.box(4 * 20 + 46, (d, x0, y0, w) => {
       const rowH = 20, lw = 120;
@@ -7601,7 +7626,12 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
   const fresh = () => ({ v: 1, mode: 'concentric', concentric: clone(EX.curved.concentric), alignment: clone(EX.flare.alignment), xy: clone(XY0), analysis: clone(EX.curved.analysis) });
 
   let doc = fresh();
-  try { const s = JSON.parse(localStorage.getItem(KEY) || 'null'); if (s && s.v === 1 && s.concentric && s.alignment && s.xy) doc = s; if (!doc.analysis) doc.analysis = AN0(); if (!doc.analysis.ll) doc.analysis.ll = { fL: 1, fR: 1 }; if (!doc.analysis.checks) doc.analysis.checks = CK0(); newOpts(doc); } catch (e) { /* private window or blocked storage */ }
+  // an input file or saved input is data only: keys that would reach object prototypes are dropped, and its parts are
+  // checked before it replaces the bridge on screen; it is saved only once it renders
+  const safeParse = t => { if (String(t).length > 2e7) throw new Error('the file is over 20 MB'); return JSON.parse(t, (k, v) => (k === '__proto__' || k === 'constructor' || k === 'prototype' ? undefined : v)); };
+  const isDoc = d => !!(d && d.v === 1 && [d.concentric, d.alignment, d.xy].every(o => o && typeof o === 'object' && !Array.isArray(o)) && (d.analysis == null || typeof d.analysis === 'object'));
+  let startNote = '';
+  try { const s = safeParse(localStorage.getItem(KEY) || 'null'); if (isDoc(s)) doc = s; else if (s) startNote = 'The bridge saved in this browser could not be used, so the example is shown.'; if (!doc.analysis) doc.analysis = AN0(); if (!doc.analysis.ll) doc.analysis.ll = { fL: 1, fR: 1 }; if (!doc.analysis.checks) doc.analysis.checks = CK0(); newOpts(doc); } catch (e) { /* private window or blocked storage */ }
   let dxf = null, dxfMap = {}, dxfScale = 0, dxfTol = 0.05; // DXF import state (not saved)
   let F = null, sel = null;
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(doc)); } catch (e) { /* ignore */ } };
@@ -7768,7 +7798,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
       body += `<p class="hint"><b>${esc(dxf.name)}</b>: ${dxf.entities.length} lines and arcs on ${Object.keys(dxf.layers).length} layers; drawing units ${uName[dxf.units] || 'code ' + dxf.units}.</p>
         <div class="tbl-wrap" style="max-height:260px"><table class="mini layers"><thead><tr><th>Layer</th><th>Items</th><th>Role</th></tr></thead><tbody>${rows}</tbody></table></div>
         <div class="fields"><label class="f">Units<select id="dxfUnits">${UNITS.map(([v, t]) => `<option value="${v}"${+dxfScale === +v ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
-        <label class="f">Join tolerance <span class="u">ft</span><input class="n" id="dxfTol" value="${dxfTol}"></label></div>
+        <label class="f">Join tolerance <span class="u">ft</span><input class="n" id="dxfTol" value="${esc(dxfTol)}"></label></div>
         <div class="toolbar"><button class="primary" data-act="dxfbuild">Build framing</button></div>
         <p class="hint">Girder pieces that meet end to end (within the tolerance) are joined. Each cross-frame line is attached to the girders its ends touch. The result opens as an X-Y input you can edit.</p>`;
     }
@@ -7994,7 +8024,9 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     const t = e.target;
     if (t.id === 'dxfIn' && t.files && t.files[0]) {
       const f = t.files[0], rd = new FileReader();
-      rd.onload = () => loadDXF(String(rd.result), f.name);
+      if (f.size > 5e7) { msg(['That drawing is over 50 MB: export only the framing layers.'], []); t.value = ''; return; }
+      rd.onerror = () => msg(['That drawing could not be read.'], []);
+      rd.onload = () => { try { loadDXF(String(rd.result), f.name); } catch (err) { msg(['That drawing could not be read: ' + err.message], []); } };
       rd.readAsText(f);
     } else if (t.dataset.dxflayer) { dxfMap[t.dataset.dxflayer] = t.value; }
     else if (t.id === 'dxfUnits') { dxfScale = +t.value; }
@@ -8061,6 +8093,11 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     $('#msgs').innerHTML = (errs.length ? `<div class="msg err" role="alert"><b>Fix these before the framing can be used</b>${errs.map(e => `<span>${esc(e)}</span>`).join('')}</div>` : '')
       + (warns.length ? `<div class="msg wrn"><b>Check</b>${warns.map(e => `<span>${esc(e)}</span>`).join('')}</div>` : '');
   }
+  // one CSV field: numbers as they are; text quoted when it holds a comma, quote or line break, and a leading = + - @ or tab
+  // made inert with an apostrophe so a spreadsheet does not run it as a formula
+  const csvCell = v => { if (v == null || (typeof v === 'number' && !isFinite(v))) return ''; if (typeof v === 'number') return String(v);
+    const t = String(v); if (/^-?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(t)) return t;
+    const u = /^[=+\-@\t\r]/.test(t) ? "'" + t : t; return /[",\r\n]/.test(u) || /^\s|\s$/.test(u) ? '"' + u.replace(/"/g, '""') + '"' : u; };
   function note(t) { const d = document.createElement('div'); d.className = 'msg wrn'; d.textContent = t; $('#msgs').prepend(d); }
 
   // ---------- run ----------
@@ -8397,11 +8434,11 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
       .concat(F.members.map(m => ({ id: m.id, bay: '', kind: 'diaphragm', gA: m.gA, uA: m.uA, gB: m.gB, uB: m.uB, L: Math.hypot(m.pB[0] - m.pA[0], m.pB[1] - m.pA[1]), aA: NaN, aB: NaN })));
     tables.rows = rows;
     $('#xTbl').innerHTML = `<thead><tr><th class="l">Name</th><th class="l">Bay</th><th class="l">Type</th><th class="l">Girder A</th><th>at ft</th><th class="l">Girder B</th><th>at ft</th><th>Length ft</th><th>Angle A °</th><th>Angle B °</th></tr></thead><tbody>`
-      + rows.map(r => `<tr${r.kind !== 'diaphragm' ? ` data-x="${esc(r.id)}"` : ''}${sel === r.id ? ' class="sel"' : ''}><td class="l">${esc(r.id)}</td><td class="l">${r.bay}</td><td class="l">${r.kind}</td><td class="l">${esc(r.gA)}</td><td>${fx(r.uA)}</td><td class="l">${esc(r.gB)}</td><td>${fx(r.uB)}</td><td>${fx(r.L)}</td><td>${fx(r.aA, 2)}</td><td>${fx(r.aB, 2)}</td></tr>`).join('') + '</tbody>';
+      + rows.map(r => `<tr${r.kind !== 'diaphragm' ? ` data-x="${esc(r.id)}"` : ''}${sel === r.id ? ' class="sel"' : ''}><td class="l">${esc(r.id)}</td><td class="l">${esc(r.bay)}</td><td class="l">${esc(r.kind)}</td><td class="l">${esc(r.gA)}</td><td>${fx(r.uA)}</td><td class="l">${esc(r.gB)}</td><td>${fx(r.uB)}</td><td>${fx(r.L)}</td><td>${fx(r.aA, 2)}</td><td>${fx(r.aB, 2)}</td></tr>`).join('') + '</tbody>';
   }
   $('#xTbl').addEventListener('click', e => { const tr = e.target.closest('tr[data-x]'); if (!tr) return; sel = sel === tr.dataset.x ? null : tr.dataset.x; drawPlan(); tables(); });
   $('#btnCsv').onclick = () => {
-    const r = tables.rows || []; const t = ['name,bay,type,girder_a,at_a_ft,girder_b,at_b_ft,length_ft,angle_a_deg,angle_b_deg'].concat(r.map(x => [x.id, x.bay, x.kind, x.gA, fx(x.uA, 4), x.gB, fx(x.uB, 4), fx(x.L, 4), isFinite(x.aA) ? fx(x.aA, 3) : '', isFinite(x.aB) ? fx(x.aB, 3) : ''].join(','))).join('\n');
+    const r = tables.rows || []; const t = ['name,bay,type,girder_a,at_a_ft,girder_b,at_b_ft,length_ft,angle_a_deg,angle_b_deg'].concat(r.map(x => [x.id, x.bay, x.kind, x.gA, fx(x.uA, 4), x.gB, fx(x.uB, 4), fx(x.L, 4), isFinite(x.aA) ? fx(x.aA, 3) : '', isFinite(x.aB) ? fx(x.aB, 3) : ''].map(csvCell).join(','))).join('\n');
     const b = $('#btnCsv');
     const done = ok => { b.textContent = ok ? 'Copied' : 'Select and copy'; setTimeout(() => { b.textContent = 'Copy CSV'; }, 1600); };
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(() => done(true), () => { download('crossframes.csv', t, 'text/csv'); done(true); }); else { download('crossframes.csv', t, 'text/csv'); done(true); }
@@ -8578,7 +8615,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
   new ResizeObserver(() => { if (AR && AR.res) drawChart(); }).observe($('#anChart'));
   $('#btnXfCsv').onclick = () => {
     if (!(AR && AR.res)) return; const stage = $('#anStage').value, rows = xfRows();
-    const t = ['stage,name,type,girder_a,girder_b,member,force_kip'].concat(rows.flatMap(r => r.mem.map(m => [SN[stage], r.id, r.tag, r.gA, r.gB, m.name, m.N.toFixed(3)].join(',')))).join('\n');
+    const t = ['stage,name,type,girder_a,girder_b,member,force_kip'].concat(rows.flatMap(r => r.mem.map(m => [SN[stage], r.id, r.tag, r.gA, r.gB, m.name, m.N.toFixed(3)].map(csvCell).join(',')))).join('\n');
     const b = $('#btnXfCsv'); const done = () => { b.textContent = 'Copied'; setTimeout(() => { b.textContent = 'Copy CSV'; }, 1500); };
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(done, () => { download('crossframe-forces.csv', t, 'text/csv'); done(); }); else { download('crossframe-forces.csv', t, 'text/csv'); done(); }
   };
@@ -8594,7 +8631,9 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     b.setAttribute('aria-busy', 'true'); st.textContent = 'Building the PDF…'; await new Promise(r => setTimeout(r, 30));
     try {
       const meta = Object.assign({}, doc.report); document.querySelectorAll('#repCard [data-rep]').forEach(el => { meta[el.dataset.rep] = el.value.trim(); });
-      const notes = G.CALC_NOTES.concat(AR.warns || []);
+      // the live-load note describes the load this run used: highway HL-93, or a pedestrian bridge, with any permit
+      const llNote = !LLc ? 'Live load: not run.' : LLc.ped ? 'Dead load is staged: DC1 steel and deck on the steel grid, DC2 and DW on the long-term composite grid (3n). Live load is the pedestrian bridge loading (AASHTO Guide Spec): 90 psf placed where it adds to each effect' + (LLc.ped.W > 0 ? ', or the maintenance vehicle' : '') + ', no dynamic load allowance and no fatigue truck.' : null;
+      const notes = G.CALC_NOTES.map((t, i) => (i === 1 && llNote ? llNote : t)).concat(LLc && LLc.perm ? ['Permit trucks are run as a separate case for Strength II, with their own load factor and 33% dynamic load allowance.'] : [], AR.warns || []);
       const bytes = await G.calcBook({ F, R: AR, LL: LLc, CK: CKc, XD: LLc ? XD : null, doc: clone(doc), meta, mode: b.dataset.mode, notes, appVersion: '', root: window, figs: { xf: xfFigs(520), girders: CKc ? gelFigs(1000) : [] } });
       const base = (meta.structure || 'grillage').replace(/[^\w.-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60) || 'grillage';
       download(base + (b.dataset.mode === 'full' ? '_calc-book' : '_calc-summary') + '.pdf', bytes, 'application/pdf');
@@ -8752,7 +8791,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
   $('#btnXfDesCsv') && ($('#btnXfDesCsv').onclick = () => {
     if (!XD) return; const f3 = v => (+v).toFixed(3);
     const ck = k => (k && k.kind !== 'A' ? ['"' + k.label + '"', f3(k.L), f3(k.Lr), f3(k.Prt), f3(k.Prc), f3(k.ratio), k.slOk ? 'ok' : 'over'] : [k ? '"' + k.label + '"' : '', '', '', '', '', '', '']);
-    const t = ['crossframe,girder_a,girder_b,member,dc1,el,el_band,dc2,dw,llim_max,llim_min,strength1_max,strength1_min,construction_max,construction_min,fatigue1_range,deck_tie_added,deck_strain_dc2,deck_strain_dw,deck_strain_ll_max,deck_strain_ll_min,section,length_in,l_over_r,phi_pn_tension,phi_pn_compression,ratio,slenderness'].concat(XD.rows.map(r => [r.id, r.gA, r.gB, r.member, f3(r.dc1), f3(r.el), f3(r.elBand), f3(r.dc2), f3(r.dw), f3(r.llMax), f3(r.llMin), f3(r.strMax), f3(r.strMin), f3(r.conMax), f3(r.conMin), f3(r.fatigue), r.tie ? 'yes' : 'no'].concat(r.deckStrain ? [f3(r.deckStrain.dc2), f3(r.deckStrain.dw), f3(r.deckStrain.llMax), f3(r.deckStrain.llMin)] : ['', '', '', '']).concat(ck(r.check)).join(','))).join('\n');
+    const t = ['crossframe,girder_a,girder_b,member,dc1,el,el_band,dc2,dw,llim_max,llim_min,strength1_max,strength1_min,construction_max,construction_min,fatigue1_range,deck_tie_added,deck_strain_dc2,deck_strain_dw,deck_strain_ll_max,deck_strain_ll_min,section,length_in,l_over_r,phi_pn_tension,phi_pn_compression,ratio,slenderness'].concat(XD.rows.map(r => [r.id, r.gA, r.gB, r.member, f3(r.dc1), f3(r.el), f3(r.elBand), f3(r.dc2), f3(r.dw), f3(r.llMax), f3(r.llMin), f3(r.strMax), f3(r.strMin), f3(r.conMax), f3(r.conMin), f3(r.fatigue), r.tie ? 'yes' : 'no'].concat(r.deckStrain ? [f3(r.deckStrain.dc2), f3(r.deckStrain.dw), f3(r.deckStrain.llMax), f3(r.deckStrain.llMin)] : ['', '', '', '']).concat(ck(r.check)).map(csvCell).join(','))).join('\n');
     const b = $('#btnXfDesCsv'); const done = () => { b.textContent = 'Copied'; setTimeout(() => { b.textContent = 'Copy CSV'; }, 1500); };
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(done, () => { download('crossframe-design-forces.csv', t, 'text/csv'); done(); }); else { download('crossframe-design-forces.csv', t, 'text/csv'); done(); }
   });
@@ -8761,7 +8800,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
   document.querySelectorAll('#llQty button').forEach(b => b.addEventListener('click', () => { llQ = b.dataset.q; document.querySelectorAll('#llQty button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); if (LL) llChart(); }));
   new ResizeObserver(() => { if (LL) llChart(); }).observe($('#llChart'));
   $('#btnLLCsv').onclick = () => {
-    if (!LL) return; const t = ['kind,girder,span,point,at_ft,support,crossframe,member,llim_max,llim_min,fatigue_max,fatigue_min,deflection_in'].concat(LL.out.map(r => [r.kind, r.g || '', r.span || '', r.pt == null ? '' : r.pt, r.u == null ? '' : r.u.toFixed(3), r.support || '', r.id || '', r.member || '', r.max.toFixed(3), r.min.toFixed(3), r.fatMax.toFixed(3), r.fatMin.toFixed(3), r.deflMin == null ? '' : r.deflMin.toFixed(4)].join(','))).join('\n');
+    if (!LL) return; const t = ['kind,girder,span,point,at_ft,support,crossframe,member,llim_max,llim_min,fatigue_max,fatigue_min,deflection_in'].concat(LL.out.map(r => [r.kind, r.g || '', r.span || '', r.pt == null ? '' : r.pt, r.u == null ? '' : r.u.toFixed(3), r.support || '', r.id || '', r.member || '', r.max.toFixed(3), r.min.toFixed(3), r.fatMax.toFixed(3), r.fatMin.toFixed(3), r.deflMin == null ? '' : r.deflMin.toFixed(4)].map(csvCell).join(','))).join('\n');
     const b = $('#btnLLCsv'); const done = () => { b.textContent = 'Copied'; setTimeout(() => { b.textContent = 'Copy CSV'; }, 1500); };
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(done, () => { download('live-load.csv', t, 'text/csv'); done(); }); else { download('live-load.csv', t, 'text/csv'); done(); }
   };
@@ -8844,8 +8883,8 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
   }
   $('#ckSum').addEventListener('click', e => { const tr = e.target.closest('tr[data-g]'); if (!tr || !CK) return; ckSel = tr.dataset.g; showCk(); });
   $('#btnCkCsv').onclick = () => {
-    if (!CK) return; const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
-    const t = ['girder,limit_state,check,at_ft,article,demand,capacity,ratio,note'].concat(CK.girders.filter(g => g.r).flatMap(g => g.r.checks.filter(c => isFinite(c.ratio)).map(c => [g.gid, q(c.lim), q(c.what), c.x.toFixed(3), q(c.art || ''), (+c.demand).toFixed(4), (+c.cap).toFixed(4), c.ratio.toFixed(4), q(c.note || '')].join(',')))).join('\n');
+    if (!CK) return; const q = v => (v == null ? '' : String(v)); // quoted by csvCell
+    const t = ['girder,limit_state,check,at_ft,article,demand,capacity,ratio,note'].concat(CK.girders.filter(g => g.r).flatMap(g => g.r.checks.filter(c => isFinite(c.ratio)).map(c => [g.gid, q(c.lim), q(c.what), c.x.toFixed(3), q(c.art || ''), (+c.demand).toFixed(4), (+c.cap).toFixed(4), c.ratio.toFixed(4), q(c.note || '')].map(csvCell).join(',')))).join('\n');
     download('girder-checks.csv', t, 'text/csv');
   };
 
@@ -8860,12 +8899,17 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
   $('#btnSave').onclick = () => download('steel-2d-grillage-input.json', JSON.stringify(doc, null, 1), 'application/json');
   $('#fileIn').addEventListener('change', e => {
     const f = e.target.files && e.target.files[0]; if (!f) return; const rd = new FileReader();
-    rd.onload = () => { try { const d = JSON.parse(String(rd.result)); if (!(d && d.v === 1 && d.concentric && d.alignment && d.xy)) throw new Error('not a Steel 2D Grillage input file'); doc = d; if (!doc.analysis) doc.analysis = AN0(); newOpts(doc); view = null; save(); renderRail(); run(); } catch (err) { msg(['That file could not be opened: ' + err.message], []); } };
+    if (f.size > 2e7) { msg(['That file could not be opened: it is over 20 MB.'], []); e.target.value = ''; return; }
+    rd.onerror = () => msg(['That file could not be read.'], []);
+    rd.onload = () => { const prev = doc;
+      try { const d = safeParse(String(rd.result)); if (!isDoc(d)) throw new Error('not a Steel 2D Grillage input file'); doc = d; if (!doc.analysis) doc.analysis = AN0(); newOpts(doc); view = null; renderRail(); run(); save(); }
+      catch (err) { doc = prev; try { renderRail(); run(); } catch (_) {} msg(['That file could not be opened: ' + err.message + '. The bridge on screen is unchanged.'], []); } };
     rd.readAsText(f); e.target.value = '';
   });
   $('#btnReset').onclick = () => { doc = fresh(); dxf = null; view = null; save(); renderRail(); run(); };
 
-  renderRail(); run();
+  try { renderRail(); } catch (e) { doc = fresh(); startNote = 'The bridge saved in this browser could not be shown, so the example is shown.'; renderRail(); }
+  run(); if (startNote) msg([], [startNote]);
   window.__g2d = { get doc() { return doc; }, get F() { return F; } };
 })();
 </script>
@@ -8897,4 +8941,27 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
   label();
 })();
 </script>
+<script id="bse-keyboard-pick">/* keyboard access: what is picked by clicking (result rows, stations, chart points) is reached with Tab and picked with
+   Enter or Space; focus returns to the same item after the page redraws */
+(() => { const SEL = 'tr[data-x], tr[data-g]', NATIVE = 'button,a,input,select,textarea';
+  const mark = () => document.querySelectorAll(SEL).forEach(el => { if (el.closest('#rail') || el.matches(NATIVE)) return;
+    if (!el.hasAttribute('tabindex')) el.tabIndex = 0; if (el.tagName !== 'TR' && !el.hasAttribute('role')) el.setAttribute('role', 'button'); });
+  new MutationObserver(mark).observe(document.body, { childList: true, subtree: true }); mark();
+  document.addEventListener('keydown', e => { if (e.key !== 'Enter' && e.key !== ' ') return; const el = e.target;
+    if (!(el instanceof Element) || !el.matches(SEL) || el.matches(NATIVE) || el.closest('#rail')) return;
+    e.preventDefault(); const key = JSON.stringify(Object.assign({}, el.dataset)), tag = el.tagName; el.click();
+    requestAnimationFrame(() => { const n = [...document.querySelectorAll(SEL)].find(q => q.tagName === tag && JSON.stringify(Object.assign({}, q.dataset)) === key); if (n) n.focus(); }); });
+})();</script>
+<script id="bse-table-labels">/* each input in an editable table is named for its row and column ("Span 2, Length (ft)"), so it can be told apart
+   when moving through the form with a screen reader */
+(() => { const name = el => { if (el.hasAttribute('aria-label') || el.hasAttribute('aria-labelledby') || el.closest('label')) return;
+    const td = el.closest('td'), tr = el.closest('tr'), tb = el.closest('table'); if (!td || !tr || !tb) return;
+    const col = [...tr.children].indexOf(td), hr = tb.tHead && tb.tHead.rows[tb.tHead.rows.length - 1];
+    const ch = hr && hr.cells[col] ? hr.cells[col].textContent.trim() : '';
+    const first = tr.cells[0], rowTxt = first && first !== td && !first.querySelector('input,select,textarea') ? first.textContent.trim() : '';
+    const row = (tb.closest('fieldset') && tb.closest('fieldset').querySelector('legend') ? tb.closest('fieldset').querySelector('legend').firstChild.textContent.trim().replace(/s$/, '') + ' ' : 'Row ') + (rowTxt || (tr.sectionRowIndex + 1));
+    el.setAttribute('aria-label', row + (ch ? ', ' + ch : '')); };
+  const all = () => document.querySelectorAll('table input:not([type=hidden]), table select, table textarea').forEach(name);
+  new MutationObserver(all).observe(document.body, { childList: true, subtree: true }); all();
+})();</script>
 </body></html>

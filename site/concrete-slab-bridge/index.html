@@ -1,5 +1,6 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://collect.open-dot.org; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://collect.open-dot.org; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="Concrete slab bridge check in your browser: AASHTO LRFD equivalent-strip design checks and HL-93 load rating, checked against IDOT Design Guide 3.2.11.">
 <link rel="canonical" href="https://bridge-se.open-dot.org/concrete-slab-bridge/">
 <meta property="og:type" content="website">
@@ -20,8 +21,14 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
 <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebApplication","@id":"https://bridge-se.open-dot.org/concrete-slab-bridge/#app","name":"Concrete Slab Bridge","url":"https://bridge-se.open-dot.org/concrete-slab-bridge/","description":"Concrete slab bridge check in your browser: AASHTO LRFD equivalent-strip design checks and HL-93 load rating, checked against IDOT Design Guide 3.2.11.","applicationCategory":"DesignApplication","applicationSubCategory":"Bridge structural engineering","operatingSystem":"Any (runs in a web browser)","browserRequirements":"Requires JavaScript","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"license":"https://www.gnu.org/licenses/agpl-3.0.html","isPartOf":{"@id":"https://bridge-se.open-dot.org/#website"},"publisher":{"@id":"https://open-dot.org/#org"},"sameAs":"https://github.com/tjanicke/bridge-se/tree/main/site/concrete-slab-bridge"},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Open DOT","item":"https://open-dot.org/"},{"@type":"ListItem","position":2,"name":"Bridge SE","item":"https://bridge-se.open-dot.org/"},{"@type":"ListItem","position":3,"name":"Concrete Slab Bridge","item":"https://bridge-se.open-dot.org/concrete-slab-bridge/"}]}]}</script>
+<style id="bse-field-line">/* form field borders at 3:1 or more against the page in both themes (WCAG 1.4.11) */
+:root{--field-line:oklch(58% .03 250)}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--field-line:oklch(60% .02 250)}}
+:root[data-theme="dark"]{--field-line:oklch(60% .02 250)}
+input,select,textarea{--line:var(--field-line);--line-2:var(--field-line)}
+</style>
 </head><body>
-<nav class="bridge-nav" aria-label="Breadcrumb"><a href="https://open-dot.org/">Open DOT</a><span>›</span><a href="https://bridge-se.open-dot.org/">Bridge SE</a><span>›</span>Concrete Slab Bridge<span aria-hidden="true">·</span><a href="https://github.com/tjanicke/bridge-se/tree/main/site/concrete-slab-bridge" class="bse-src">Source on GitHub</a></nav>
+<nav class="bridge-nav" aria-label="Breadcrumb"><a href="https://open-dot.org/">Open DOT</a><span>›</span><a href="https://bridge-se.open-dot.org/">Bridge SE</a><span>›</span>Concrete Slab Bridge<span aria-hidden="true">·</span><a href="https://github.com/tjanicke/bridge-se/tree/main/site/concrete-slab-bridge" class="bse-src">Source on GitHub</a><span aria-hidden="true">·</span><a href="https://github.com/tjanicke/bridge-se/blob/main/LICENSE" class="bse-src" title="Copyright (c) 2026 tjanicke (Open DOT). Free software under the GNU AGPL v3.0, provided as is, without warranty.">© 2026 Open DOT · AGPL-3.0, no warranty</a></nav>
 <style>
 /* Layout: calc-sheet workbench — input rail left, results sheet right; stacks on phones */
 :root{
@@ -471,15 +478,17 @@ a{color:var(--accent)}
   // ---------- constant-EI continuous beam (Müller-Breslau influence lines) ----------
   function solveDense(A, B) {
     const n = A.length, m = B[0].length;
+    let scale = 0; for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) { const v = Math.abs(A[r][k]); if (!isFinite(v)) throw new Error('The stiffness is not a number: check the spans and section properties.'); if (v > scale) scale = v; } // a negligible pivot: not stable as entered
     for (let c = 0; c < n; c++) {
       let p = c, mx = Math.abs(A[c][c]);
       for (let r = c + 1; r < n; r++) if (Math.abs(A[r][c]) > mx) { mx = Math.abs(A[r][c]); p = r; }
       if (p !== c) { [A[p], A[c]] = [A[c], A[p]]; [B[p], B[c]] = [B[c], B[p]]; }
       const piv = A[c][c];
+      if (!(Math.abs(piv) > 1e-12 * scale)) throw new Error('The structure is not stable as entered (singular stiffness): check the supports, spans and section properties.');
       for (let r = c + 1; r < n; r++) { const f = A[r][c] / piv; if (f === 0) continue; for (let k = c; k < n; k++) A[r][k] -= f * A[c][k]; for (let k = 0; k < m; k++) B[r][k] -= f * B[c][k]; }
     }
     const X = Array.from({ length: n }, () => new Float64Array(m));
-    for (let r = n - 1; r >= 0; r--) for (let k = 0; k < m; k++) { let s = B[r][k]; for (let j = r + 1; j < n; j++) s -= A[r][j] * X[j][k]; X[r][k] = s / A[r][r]; }
+    for (let r = n - 1; r >= 0; r--) for (let k = 0; k < m; k++) { let s = B[r][k]; for (let j = r + 1; j < n; j++) s -= A[r][j] * X[j][k]; X[r][k] = s / A[r][r]; if (!isFinite(X[r][k])) throw new Error('The analysis gave a result that is not a number: check the spans and slab properties.'); }
     return X;
   }
   function stiffness(x) {
@@ -934,7 +943,9 @@ a{color:var(--accent)}
   if (typeof module !== 'undefined') module.exports = EX; else root.SLAB_EXAMPLES = EX;
 })(this);
 </script>
-<script>/* Standard 14 font metrics (Adobe AFM via ReportLab): widths per 1000 em, WinAnsi codes; Symbol map unicode -> [code, width] */
+<script>/* Standard 14 font metrics: character widths per 1000 em (WinAnsi codes) and a Symbol map unicode -> [code, width], taken
+   unchanged from Adobe's Core 14 AFM files as distributed with ReportLab; only the widths are kept. Adobe's AFM notice and
+   ReportLab's license are in THIRD_PARTY_NOTICES.md in the source repository. */
 var PDF_METRICS = {"w":{"Helvetica":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584,350,556,350,222,556,333,1000,556,556,333,1000,667,333,1000,350,611,350,350,222,222,333,333,350,556,1000,333,1000,500,333,944,350,500,667,278,333,556,556,556,556,260,556,333,737,370,556,584,333,737,333,400,584,333,333,333,556,537,278,333,333,365,556,834,834,834,611,667,667,667,667,667,667,1000,722,667,667,667,667,278,278,278,278,722,722,778,778,778,778,778,584,778,722,722,722,722,667,667,611,556,556,556,556,556,556,889,500,556,556,556,556,278,278,278,278,556,556,556,556,556,556,556,584,611,556,556,556,556,500,556,500],"Helvetica-Bold":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,278,333,474,556,556,889,722,238,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,333,333,584,584,584,611,975,722,722,722,722,667,611,778,722,278,556,722,611,833,722,778,667,778,722,667,611,722,667,944,667,667,611,333,278,333,584,556,333,556,611,556,611,556,333,611,611,278,278,556,278,889,611,611,611,611,389,556,333,611,556,778,556,556,500,389,280,389,584,350,556,350,278,556,500,1000,556,556,333,1000,667,333,1000,350,611,350,350,278,278,500,500,350,556,1000,333,1000,556,333,944,350,500,667,278,333,556,556,556,556,280,556,333,737,370,556,584,333,737,333,400,584,333,333,333,611,556,278,333,333,365,556,834,834,834,611,722,722,722,722,722,722,1000,722,667,667,667,667,278,278,278,278,722,722,778,778,778,778,778,584,778,722,722,722,722,667,667,611,556,556,556,556,556,556,889,556,556,556,556,556,278,278,278,278,611,611,611,611,611,611,611,584,611,611,611,611,611,556,611,556],"Helvetica-Oblique":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584,350,556,350,222,556,333,1000,556,556,333,1000,667,333,1000,350,611,350,350,222,222,333,333,350,556,1000,333,1000,500,333,944,350,500,667,278,333,556,556,556,556,260,556,333,737,370,556,584,333,737,333,400,584,333,333,333,556,537,278,333,333,365,556,834,834,834,611,667,667,667,667,667,667,1000,722,667,667,667,667,278,278,278,278,722,722,778,778,778,778,778,584,778,722,722,722,722,667,667,611,556,556,556,556,556,556,889,500,556,556,556,556,278,278,278,278,556,556,556,556,556,556,556,584,611,556,556,556,556,500,556,500],"Courier":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600,600]},"win":{"32":32,"33":33,"34":34,"35":35,"36":36,"37":37,"38":38,"39":39,"40":40,"41":41,"42":42,"43":43,"44":44,"45":45,"46":46,"47":47,"48":48,"49":49,"50":50,"51":51,"52":52,"53":53,"54":54,"55":55,"56":56,"57":57,"58":58,"59":59,"60":60,"61":61,"62":62,"63":63,"64":64,"65":65,"66":66,"67":67,"68":68,"69":69,"70":70,"71":71,"72":72,"73":73,"74":74,"75":75,"76":76,"77":77,"78":78,"79":79,"80":80,"81":81,"82":82,"83":83,"84":84,"85":85,"86":86,"87":87,"88":88,"89":89,"90":90,"91":91,"92":92,"93":93,"94":94,"95":95,"96":96,"97":97,"98":98,"99":99,"100":100,"101":101,"102":102,"103":103,"104":104,"105":105,"106":106,"107":107,"108":108,"109":109,"110":110,"111":111,"112":112,"113":113,"114":114,"115":115,"116":116,"117":117,"118":118,"119":119,"120":120,"121":121,"122":122,"123":123,"124":124,"125":125,"126":126,"127":127,"8364":128,"8218":130,"402":131,"8222":132,"8230":133,"8224":134,"8225":135,"710":136,"8240":137,"352":138,"8249":139,"338":140,"381":142,"8216":145,"8217":146,"8220":147,"8221":148,"8226":149,"8211":150,"8212":151,"732":152,"8482":153,"353":154,"8250":155,"339":156,"382":158,"376":159,"160":160,"161":161,"162":162,"163":163,"164":164,"165":165,"166":166,"167":167,"168":168,"169":169,"170":170,"171":171,"172":172,"173":173,"174":174,"175":175,"176":176,"177":177,"178":178,"179":179,"180":180,"181":181,"182":182,"183":183,"184":184,"185":185,"186":186,"187":187,"188":188,"189":189,"190":190,"191":191,"192":192,"193":193,"194":194,"195":195,"196":196,"197":197,"198":198,"199":199,"200":200,"201":201,"202":202,"203":203,"204":204,"205":205,"206":206,"207":207,"208":208,"209":209,"210":210,"211":211,"212":212,"213":213,"214":214,"215":215,"216":216,"217":217,"218":218,"219":219,"220":220,"221":221,"222":222,"223":223,"224":224,"225":225,"226":226,"227":227,"228":228,"229":229,"230":230,"231":231,"232":232,"233":233,"234":234,"235":235,"236":236,"237":237,"238":238,"239":239,"240":240,"241":241,"242":242,"243":243,"244":244,"245":245,"246":246,"247":247,"248":248,"249":249,"250":250,"251":251,"252":252,"253":253,"254":254,"255":255},"sym":{"8704":[34,713],"8707":[36,549],"8715":[39,439],"8727":[42,500],"8722":[45,549],"8773":[64,549],"913":[65,722],"914":[66,667],"935":[67,722],"8710":[68,612],"917":[69,611],"934":[70,763],"915":[71,603],"919":[72,722],"921":[73,333],"977":[74,631],"922":[75,722],"923":[76,686],"924":[77,889],"925":[78,722],"927":[79,722],"928":[80,768],"920":[81,741],"929":[82,556],"931":[83,592],"932":[84,611],"933":[85,690],"962":[86,439],"8486":[87,768],"926":[88,645],"936":[89,795],"918":[90,611],"8756":[92,863],"8869":[94,658],"63717":[96,500],"945":[97,631],"946":[98,549],"967":[99,549],"948":[100,494],"949":[101,439],"966":[102,521],"947":[103,411],"951":[104,603],"953":[105,329],"981":[106,603],"954":[107,549],"955":[108,549],"957":[110,521],"959":[111,549],"960":[112,549],"952":[113,521],"961":[114,549],"963":[115,603],"964":[116,439],"965":[117,576],"982":[118,713],"969":[119,686],"958":[120,493],"968":[121,686],"950":[122,494],"8764":[126,549],"8364":[160,750],"978":[161,620],"8242":[162,247],"8804":[163,549],"8260":[164,167],"8734":[165,713],"9827":[167,753],"9830":[168,753],"9829":[169,753],"9824":[170,753],"8596":[171,1042],"8592":[172,987],"8593":[173,603],"8594":[174,987],"8595":[175,603],"8243":[178,411],"8805":[179,549],"8733":[181,713],"8706":[182,494],"8226":[183,460],"8800":[185,549],"8801":[186,549],"8776":[187,549],"8230":[188,1000],"63718":[189,603],"63719":[190,1000],"8629":[191,658],"8501":[192,823],"8465":[193,686],"8476":[194,795],"8472":[195,987],"8855":[196,768],"8853":[197,768],"8709":[198,823],"8745":[199,768],"8746":[200,768],"8835":[201,713],"8839":[202,713],"8836":[203,713],"8834":[204,713],"8838":[205,713],"8712":[206,713],"8713":[207,713],"8736":[208,768],"8711":[209,713],"63194":[210,790],"63193":[211,790],"63195":[212,890],"8719":[213,823],"8730":[214,549],"8901":[215,250],"8743":[217,603],"8744":[218,603],"8660":[219,1042],"8656":[220,987],"8657":[221,603],"8658":[222,987],"8659":[223,603],"9674":[224,494],"9001":[225,329],"63720":[226,790],"63721":[227,790],"63722":[228,786],"8721":[229,713],"63723":[230,384],"63724":[231,384],"63725":[232,384],"63726":[233,384],"63727":[234,384],"63728":[235,384],"63729":[236,494],"63730":[237,494],"63731":[238,494],"63732":[239,494],"9002":[241,329],"8747":[242,274],"8992":[243,686],"63733":[244,686],"8993":[245,686],"63734":[246,384],"63735":[247,384],"63736":[248,384],"63737":[249,384],"63738":[250,384],"63739":[251,384],"63740":[252,494],"63741":[253,494],"63742":[254,494]}};
 if (typeof module !== 'undefined') module.exports = PDF_METRICS;
 
@@ -1052,10 +1063,12 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
       }
       objs[pagesId - 1] = ['<< /Type /Pages /Kids [' + kids.map(k => k + ' 0 R').join(' ') + '] /Count ' + kids.length + ' >>'];
       const pdfStr = s => '(' + esc([...String(s)].map(ch => { const u = ch.codePointAt(0); return MET.win[u] != null ? MET.win[u] : 0x3F; })) + ')';
+      // document information (title, subject) as UTF-16BE text, so a title such as “Structure 016–0123” reads correctly
+      const pdfU = s => '<FEFF' + [...String(s)].map(ch => { const u = ch.codePointAt(0); return u > 0xFFFF ? [0xD800 + ((u - 0x10000) >> 10), 0xDC00 + ((u - 0x10000) & 0x3FF)] : [u]; }).flat().map(c => c.toString(16).toUpperCase().padStart(4, '0')).join('') + '>';
       const d = new Date(), pad = v => String(v).padStart(2, '0');
       const date = 'D:' + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds());
-      const infoId = add(['<< /Title ' + pdfStr(this.info.title || '') + ' /Subject ' + pdfStr(this.info.subject || '') + ' /Creator ' + pdfStr(this.info.creator || '') + ' /Producer (Bridge SE report writer) /CreationDate (' + date + ') >>']);
-      const catId = add(['<< /Type /Catalog /Pages ' + pagesId + ' 0 R >>']);
+      const infoId = add(['<< /Title ' + pdfU(this.info.title || '') + ' /Subject ' + pdfU(this.info.subject || '') + ' /Creator ' + pdfU(this.info.creator || '') + ' /Producer (Bridge SE report writer) /CreationDate (' + date + ') >>']);
+      const catId = add(['<< /Type /Catalog /Pages ' + pagesId + ' 0 R /Lang (en-US) >>']); // document language for assistive technology
       // assemble
       const chunks = []; let len = 0; const offs = [];
       const push = x => { const b = typeof x === 'string' ? enc(x) : x; chunks.push(b); len += b.length; };
@@ -1704,7 +1717,8 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&am
 const f = (v, d = 2) => (v == null || !isFinite(v) ? (v === Infinity ? '∞' : '—') : (+v).toFixed(d));
 const BARIDS = SlabCheck.BARS ? Object.keys(SlabCheck.BARS) : [];
 let model, R = null, Rmodel = null, Rkey = null, selX = null, timer = null, openGroups = new Set(['Geometry', 'Reinforcement']);
-try { const s = JSON.parse(localStorage.getItem(KEY) || 'null'); if (s && s.spans) model = s; } catch (e) { /* ignore */ }
+const safeParse = t => { if (String(t).length > 2e7) throw new Error('the file is over 20 MB'); return JSON.parse(t, (k, v) => (k === '__proto__' || k === 'constructor' || k === 'prototype' ? undefined : v)); }; // data only: no prototype keys
+try { const s = safeParse(localStorage.getItem(KEY) || 'null'); if (s && Array.isArray(s.spans) && s.spans.length && s.spans.every(L => +L > 0 && isFinite(+L))) model = s; } catch (e) { /* ignore */ }
 if (!model) model = clone(SLAB_EXAMPLES.dg.model);
 const keyOf = m => JSON.stringify(Object.assign({}, m, { report: undefined }));
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(model)); } catch (e) { /* ignore */ } };
@@ -1717,11 +1731,11 @@ function fld(label, path, o = {}) {
 }
 function zoneTable(face) {
   const zs = model.reinf[face];
-  return `<table class="z"><thead><tr><th>Bar</th><th>Spacing, in.</th><th>From, ft</th><th>To, ft</th><th></th></tr></thead><tbody>${zs.map((z, i) => `<tr><td><select data-z="${face}.${i}.bar">${BARIDS.filter(b => b !== '#14' && b !== '#18').map(b => `<option${b === z.bar ? ' selected' : ''}>${b}</option>`).join('')}</select></td><td><input type="number" step="0.5" data-z="${face}.${i}.s" value="${z.s}"></td><td><input type="number" step="0.5" data-z="${face}.${i}.from" value="${z.from}"></td><td><input type="number" step="0.5" data-z="${face}.${i}.to" value="${z.to}"></td><td><button type="button" data-del="${face}.${i}" aria-label="Remove zone">×</button></td></tr>`).join('')}</tbody></table><button type="button" data-add="${face}" style="margin-top:6px">Add ${face === 'bot' ? 'bottom' : 'top'} zone</button>`;
+  return `<table class="z"><thead><tr><th>Bar</th><th>Spacing, in.</th><th>From, ft</th><th>To, ft</th><th></th></tr></thead><tbody>${zs.map((z, i) => `<tr><td><select data-z="${face}.${i}.bar">${BARIDS.filter(b => b !== '#14' && b !== '#18').map(b => `<option${b === z.bar ? ' selected' : ''}>${b}</option>`).join('')}</select></td><td><input type="number" step="0.5" data-z="${face}.${i}.s" value="${esc(z.s)}"></td><td><input type="number" step="0.5" data-z="${face}.${i}.from" value="${esc(z.from)}"></td><td><input type="number" step="0.5" data-z="${face}.${i}.to" value="${esc(z.to)}"></td><td><button type="button" data-del="${face}.${i}" aria-label="Remove zone">×</button></td></tr>`).join('')}</tbody></table><button type="button" data-add="${face}" style="margin-top:6px">Add ${face === 'bot' ? 'bottom' : 'top'} zone</button>`;
 }
 function transRow(k, label) {
   const t = (model.trans || {})[k] || {};
-  return `<label class="f"><span>${label} bar</span><select data-t="${k}.bar"><option value="">—</option>${BARIDS.filter(b => b !== '#14' && b !== '#18').map(b => `<option${b === t.bar ? ' selected' : ''}>${b}</option>`).join('')}</select></label><label class="f"><span>spacing, in.</span><input class="n" type="number" step="0.5" data-t="${k}.s" value="${t.s == null ? '' : t.s}"></label>`;
+  return `<label class="f"><span>${label} bar</span><select data-t="${k}.bar"><option value="">—</option>${BARIDS.filter(b => b !== '#14' && b !== '#18').map(b => `<option${b === t.bar ? ' selected' : ''}>${b}</option>`).join('')}</select></label><label class="f"><span>spacing, in.</span><input class="n" type="number" step="0.5" data-t="${k}.s" value="${t.s == null ? '' : esc(t.s)}"></label>`;
 }
 function renderRail() {
   const g = (t, body) => `<details class="grp" ${openGroups.has(t) ? 'open' : ''} data-g="${t}"><summary>${t}</summary><div class="gbody">${body}</div></details>`;
@@ -1864,7 +1878,7 @@ function bindPick() { document.querySelectorAll('[data-x]').forEach(el => { if (
 Object.entries(SLAB_EXAMPLES).forEach(([k, e]) => { const o = document.createElement('option'); o.value = k; o.textContent = e.label; $('#exsel').appendChild(o); });
 $('#exsel').addEventListener('change', e => { const k = e.target.value; if (!k) return; const rep = model.report; model = clone(SLAB_EXAMPLES[k].model); if (rep) model.report = rep; selX = null; renderRail(); runNow(); fillReport(); e.target.value = ''; });
 $('#saveJson').addEventListener('click', async () => { const bytes = new TextEncoder().encode(JSON.stringify(model, null, 1)); await saveFile((model.name || 'slab').replace(/[^\w.-]+/g, '_') + '.json', bytes, 'application/json'); });
-$('#loadJson').addEventListener('change', e => { const fl = e.target.files[0]; if (!fl) return; fl.text().then(t => { try { const m = JSON.parse(t); if (!m.spans) throw new Error('not a slab input'); model = m; selX = null; renderRail(); runNow(); fillReport(); } catch (err) { $('#errBox').hidden = false; $('#errBox').textContent = 'Could not load the file: ' + err.message; } }); e.target.value = ''; });
+$('#loadJson').addEventListener('change', e => { const fl = e.target.files[0]; if (!fl) return; const prev = model; fl.text().then(t => { try { const m = safeParse(t); if (!m || !Array.isArray(m.spans) || !m.spans.length || m.spans.some(L => !(+L > 0) || !isFinite(+L))) throw new Error('not a slab input (it needs spans greater than zero)'); model = m; selX = null; renderRail(); runNow(); fillReport(); } catch (err) { model = prev; try { renderRail(); runNow(); } catch (_) {} $('#errBox').hidden = false; $('#errBox').textContent = 'Could not load the file: ' + err.message + '. The slab on screen is unchanged.'; } }, () => { $('#errBox').hidden = false; $('#errBox').textContent = 'Could not read the file.'; }); e.target.value = ''; });
 // report
 const APP_VERSION = '2026.11';
 function fillReport() { const r = model.report || {}; let ini = ''; try { ini = localStorage.getItem('slab-initials') || ''; } catch (e) { /* ignore */ } document.querySelectorAll('#c-report [data-rep]').forEach(el => { const k = el.dataset.rep; el.value = r[k] != null ? r[k] : (k === 'designedBy' ? ini : k === 'date' ? new Date().toISOString().slice(0, 10) : ''); }); }
@@ -1922,4 +1936,27 @@ renderRail(); fillReport(); runNow();
   label();
 })();
 </script>
+<script id="bse-keyboard-pick">/* keyboard access: what is picked by clicking (result rows, stations, chart points) is reached with Tab and picked with
+   Enter or Space; focus returns to the same item after the page redraws */
+(() => { const SEL = '[data-x]', NATIVE = 'button,a,input,select,textarea';
+  const mark = () => document.querySelectorAll(SEL).forEach(el => { if (el.closest('#rail') || el.matches(NATIVE)) return;
+    if (!el.hasAttribute('tabindex')) el.tabIndex = 0; if (el.tagName !== 'TR' && !el.hasAttribute('role')) el.setAttribute('role', 'button'); });
+  new MutationObserver(mark).observe(document.body, { childList: true, subtree: true }); mark();
+  document.addEventListener('keydown', e => { if (e.key !== 'Enter' && e.key !== ' ') return; const el = e.target;
+    if (!(el instanceof Element) || !el.matches(SEL) || el.matches(NATIVE) || el.closest('#rail')) return;
+    e.preventDefault(); const key = JSON.stringify(Object.assign({}, el.dataset)), tag = el.tagName; el.click();
+    requestAnimationFrame(() => { const n = [...document.querySelectorAll(SEL)].find(q => q.tagName === tag && JSON.stringify(Object.assign({}, q.dataset)) === key); if (n) n.focus(); }); });
+})();</script>
+<script id="bse-table-labels">/* each input in an editable table is named for its row and column ("Span 2, Length (ft)"), so it can be told apart
+   when moving through the form with a screen reader */
+(() => { const name = el => { if (el.hasAttribute('aria-label') || el.hasAttribute('aria-labelledby') || el.closest('label')) return;
+    const td = el.closest('td'), tr = el.closest('tr'), tb = el.closest('table'); if (!td || !tr || !tb) return;
+    const col = [...tr.children].indexOf(td), hr = tb.tHead && tb.tHead.rows[tb.tHead.rows.length - 1];
+    const ch = hr && hr.cells[col] ? hr.cells[col].textContent.trim() : '';
+    const first = tr.cells[0], rowTxt = first && first !== td && !first.querySelector('input,select,textarea') ? first.textContent.trim() : '';
+    const row = (tb.closest('fieldset') && tb.closest('fieldset').querySelector('legend') ? tb.closest('fieldset').querySelector('legend').firstChild.textContent.trim().replace(/s$/, '') + ' ' : 'Row ') + (rowTxt || (tr.sectionRowIndex + 1));
+    el.setAttribute('aria-label', row + (ch ? ', ' + ch : '')); };
+  const all = () => document.querySelectorAll('table input:not([type=hidden]), table select, table textarea').forEach(name);
+  new MutationObserver(all).observe(document.body, { childList: true, subtree: true }); all();
+})();</script>
 </body></html>

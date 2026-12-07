@@ -1,5 +1,5 @@
 /* Bridge SE: Umami events that show real use of a tool, not just a page view.
-   Sends the tool name and the action only. No input values or results ever leave the page. */
+   Sends the tool name and a fixed action word only. No input values or results ever leave the page. */
 (function () {
   var NAMES = {
     'just-live-load': 'Just Live Load', 'steel-line-girder': 'Steel Line Girder',
@@ -29,8 +29,9 @@
   document.addEventListener('click', function (e) {
     var b = e.target.closest && e.target.closest('button');
     if (!b) return;
-    var label = (b.textContent || '').replace(/\s+/g, ' ').replace(/[…\.]+$/, '').trim();
-    if (KEEP.test(label)) send(label);
+    var label = (b.textContent || '').replace(/\s+/g, ' ').trim(), m = KEEP.exec(label);
+    // the action is the fixed word that matched, never the rest of the label (a label could one day carry a value)
+    if (m) { var w = m[1].toLowerCase(); send(w.charAt(0).toUpperCase() + w.slice(1)); }
   }, true);
   window.addEventListener('beforeprint', function () { send('Printed'); });
 })();

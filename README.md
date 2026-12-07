@@ -12,12 +12,16 @@ Live at **[bridge-se.open-dot.org](https://bridge-se.open-dot.org/)**, part of [
 | [Concrete Slab Bridge](https://bridge-se.open-dot.org/concrete-slab-bridge/) | Continuous concrete slab bridges: equivalent-strip analysis, design checks and HL-93 load rating |
 | [Concrete Box Culvert](https://bridge-se.open-dot.org/concrete-box-culvert/) | Cast-in-place and precast box culverts, single and multi-cell, with HL-93 load rating |
 | [Just Lap Splices](https://bridge-se.open-dot.org/just-lap-splices/) | Reinforcing-bar development and lap splice lengths across AASHTO LRFD editions |
+| [CSiBridge Companion](https://bridge-se.open-dot.org/csi-companion/) | Compares CSiBridge shell-model results, exported to Excel, with the Steel 2D Grillage grid for the same bridge (preview) |
 
 ## How it works
 
 Each module is a single self-contained HTML file, with all of its calculation code in plain
 JavaScript inside the page. There is no server-side code, build step or database.
-Calculations run in the browser, and inputs are saved only in the browser's local storage.
+Calculations run in the browser, and no input or result is sent to a server. Most modules save their inputs in the
+browser's local storage; the CSiBridge Companion keeps only its report fields and reads workbooks in memory. Pages load
+fonts from Google Fonts and cookie-free analytics (tool name and a fixed action word) from collect.open-dot.org, and each
+page's content security policy limits what it may load and where it may send data.
 Each module's **Method and assumptions** section lists its assumptions, limits and the code
 articles it follows.
 
@@ -107,5 +111,6 @@ and everything built from it open and free.
 
 ## Deployment
 
-The live site updates automatically from the `main` branch of this repository, usually within
-five minutes of a push.
+The live server pulls the `main` branch of this repository on its own schedule, so a push appears on the site after
+the next pull. `node tests/run.cjs` runs the engine tests (GitHub runs them on every push); `node tests/browser.cjs` runs
+the page checks in Chromium where Playwright is installed.
