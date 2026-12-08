@@ -82,6 +82,9 @@ label.chk input{margin-top:3px}
 .tabs button small{font-size:11px;color:var(--muted)}
 .tabs button[aria-selected="true"]{background:var(--accent);color:var(--accent-ink)}
 .tabs button[aria-selected="true"] small{color:var(--accent-ink);opacity:.85}
+/* focus inside the tab bar and the scrolling table: an inset ring in the text color of what it marks, so the bar's clipped edge cannot hide it */
+.tabs button:focus-visible{outline:2px solid currentColor;outline-offset:-4px}
+.tw tr[tabindex]:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .tw{overflow-x:auto}
 table{border-collapse:collapse;width:100%;font-size:13px}
 th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
@@ -194,8 +197,8 @@ a{color:var(--accent)}
   <main class="sheet">
     <div id="migBox" hidden></div>
     <div class="tabs" role="tablist" id="tabs"></div>
-    <section class="card" id="tableCard"></section>
-    <section class="card" id="cmpCard"></section>
+    <section class="card" id="tableCard" role="tabpanel"></section>
+    <section class="card" id="cmpCard" role="tabpanel" aria-labelledby="tab-cmp"></section>
     <section class="card" id="wsCard"></section>
     <section class="card" id="repCard">
       <div class="card-h"><h2>Calculation sheet</h2><span class="status" id="repStatus">PDF, letter size</span></div>
@@ -891,7 +894,7 @@ const KEY = 'lapsplice-v1';
 let I = LapCheck.defaults(), tab = '10', sel = '#6', meta = {};
 let mig = null; // saved input from Version 1: translated only where its lengths are reproduced exactly, otherwise held for review
 try { const s = JSON.parse(localStorage.getItem(KEY) || 'null'); if (s) { const m = LapCheck.migrate(s.I || {}); if (m.notice || m.conflict) mig = m; { const D = LapCheck.defaults(); for (const k of Object.keys(m.I || {})) if (k in D || k === 'lamEr') I[k] = m.I[k]; } if (m.conflict && !('erOnDev' in m.I)) delete I.erOnDev; if (s.tab) tab = s.tab; if (s.sel) sel = s.sel; meta = s.meta || {}; } } catch (e) { /* ignore */ }
-const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ I, tab, sel, meta })); } catch (e) { /* ignore */ } };
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ I, tab, sel, meta })); } catch (e) { if (window.bseSaveFailed) window.bseSaveFailed(); } };
 const f1 = v => (v == null ? '—' : Number.isInteger(v) ? String(v) : v.toFixed(1));
 const f2 = v => (v == null ? '—' : v.toFixed(2));
 const f3 = v => (v == null ? '—' : v.toFixed(3));
@@ -938,8 +941,8 @@ function valid() { const e = LapCheck.check(I); const ev = document.getElementBy
 const scopeBox = (ed, rows) => { const why = [...new Set(rows.filter(r => r.blocked).flatMap(r => r.scope))]; return why.length ? `<div class="notes"><div class="note"><b>${rows.every(r => r.blocked) ? 'No lengths' : 'Some bars without lengths'}: outside the scope of the ${LapCheck.EDITIONS[ed].short} provisions.</b> ${why.map(esc).join(' ')}</div></div>` : ''; };
 function renderTabs() {
   const t = $('#tabs');
-  t.innerHTML = EDS.map(e => `<button role="tab" aria-selected="${tab === e}" tabindex="${tab === e ? 0 : -1}" aria-controls="tableCard" data-ed="${e}"><b>${LapCheck.EDITIONS[e].short}</b><small>${e === '10' ? 'current' : e === '7' ? 'existing structures' : e === '8' ? 'IDOT design guides' : 'previous'}</small></button>`).join('')
-    + `<button role="tab" aria-selected="${tab === 'cmp'}" tabindex="${tab === 'cmp' ? 0 : -1}" aria-controls="tableCard" data-ed="cmp"><b>Compare</b><small>all editions</small></button>`;
+  t.innerHTML = EDS.map(e => `<button role="tab" id="tab-${e}" aria-selected="${tab === e}" tabindex="${tab === e ? 0 : -1}" aria-controls="tableCard" data-ed="${e}"><b>${LapCheck.EDITIONS[e].short}</b><small>${e === '10' ? 'current' : e === '7' ? 'existing structures' : e === '8' ? 'IDOT design guides' : 'previous'}</small></button>`).join('')
+    + `<button role="tab" id="tab-cmp" aria-selected="${tab === 'cmp'}" tabindex="${tab === 'cmp' ? 0 : -1}" aria-controls="cmpCard" data-ed="cmp"><b>Compare</b><small>all editions</small></button>`;
   // tabs: click or Enter selects; arrow keys, Home and End move along the tab list; focus stays on the selected tab
   const pick = (ed, focus) => { tab = ed; save(); render(); if (focus) { const nb = $('#tabs').querySelector('[data-ed="' + ed + '"]'); if (nb) nb.focus(); } };
   const bs = [...t.querySelectorAll('button')];
@@ -947,7 +950,7 @@ function renderTabs() {
     b.onkeydown = e => { const k = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: bs.length - 1 }[e.key]; if (k == null) return; e.preventDefault(); pick(bs[(k + bs.length) % bs.length].dataset.ed, true); }; });
 }
 function renderTable(errs) {
-  const c = $('#tableCard');
+  const c = $('#tableCard'); c.setAttribute('aria-labelledby', 'tab-' + (tab === 'cmp' ? '10' : tab)); // the panel is named by the edition tab it shows
   if (errs.length) { c.innerHTML = '<div class="notes">' + errs.map(e => `<div class="note">${esc(e)}</div>`).join('') + '</div>'; return; }
   const ed = tab === 'cmp' ? '10' : tab, E = LapCheck.EDITIONS[ed];
   const rows = LapCheck.table(ed, I);
@@ -1075,5 +1078,13 @@ bindInputs(); renderDiffs(); render();
   });
   label();
 })();
+</script>
+<script id="bse-save-note">/* the input is kept in this browser as it is typed; when the browser refuses (storage full, blocked or private), say so
+   once rather than let the next visit open without it */
+window.bseSaveFailed = () => { if (window.bseSaveFailed.shown) return; window.bseSaveFailed.shown = true;
+  const n = document.createElement('div'); n.id = 'bseSaveNote'; n.setAttribute('role', 'status');
+  n.style.cssText = 'margin:8px max(16px, env(safe-area-inset-left, 0px));padding:8px 12px;border:1px solid currentColor;border-radius:2px;font:13px/1.45 system-ui,sans-serif';
+  n.textContent = 'This browser did not keep your input (its storage is full, blocked or private). It stays on screen for now: save it to a file to keep it.';
+  const h = document.querySelector('header'); if (h) h.after(n); else document.body.prepend(n); };
 </script>
 </body></html>

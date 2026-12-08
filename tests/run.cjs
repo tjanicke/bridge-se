@@ -11,7 +11,8 @@ const ROOT = path.join(__dirname, '..'), FIX = path.join(__dirname, 'fixtures');
 function load(app, asModule) { // asModule: the page's engine exports through module.exports (Just Live Load)
   const html = fs.readFileSync(path.join(ROOT, 'site', app, 'index.html'), 'utf8');
   const scripts = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)].map(m => m[1]);
-  const ctx = { console: { log() {}, warn() {}, error() {} }, structuredClone, TextEncoder, TextDecoder, setTimeout, clearTimeout };
+  const ctx = { console: { log() {}, warn() {}, error() {} }, structuredClone, TextEncoder, TextDecoder, setTimeout, clearTimeout,
+    Blob, DecompressionStream, TransformStream, TextDecoderStream }; // the browser's unzip streams, for compressed workbooks (CompressionStream is left out so the writers keep storing)
   if (asModule) ctx.module = { exports: {} };
   ctx.window = ctx; ctx.self = ctx; ctx.globalThis = ctx; vm.createContext(ctx);
   for (const src of scripts) { if (/^\s*\{/.test(src) && !/function|=>/.test(src.slice(0, 200))) continue; try { vm.runInContext(src, ctx); } catch (e) { /* page script */ } }
@@ -257,6 +258,16 @@ guard('Steel 2D Grillage', () => {
   const F2 = G.build(G.dxfToModel(G.readDXF(G.toDXF(F, { units: 'in' })), { 'G2D-GIRDER': 'girder', 'G2D-SUPPORT': 'support', 'G2D-XFRAME': 'crossframe' }, {}));
   near('DXF round trip: largest span difference, ft', Math.max(...F2.girders.flatMap((g, i) => g.spans.map((s, j) => Math.abs(s.L - F.girders[i].spans[j].L)))), 0, 0.001);
   is('DXF round trip: cross-frames', F2.crossframes.length, F.crossframes.length);
+  // back-check 03-6: girder pieces are joined by looking up the ends near each chain end, not by scanning every piece:
+  // 3000 one-foot pieces of one girder in scrambled order and directions join into one line, and 3000 apart stay apart
+  { const seg = (x0, y, flip) => ({ layer: 'G', pts: flip ? [[x0 + 1, y], [x0, y]] : [[x0, y], [x0 + 1, y]] });
+    const order = Array.from({ length: 3000 }, (_, i) => (i * 7919) % 3000), t0 = Date.now();
+    const one = G.dxfToModel({ units: 2, entities: [...order.map(i => seg(i, 0, i % 2)), seg(0, 12, 0), { layer: 'S', pts: [[0.5, -5], [0.5, 20]] }, { layer: 'S', pts: [[5999.5, -5], [5999.5, 20]] }] }, { G: 'girder', S: 'support' }, {});
+    const apart = G.dxfToModel({ units: 2, entities: [...Array.from({ length: 3000 }, (_, i) => seg(2 * i, 0, 0)), { layer: 'S', pts: [[0.5, -5], [0.5, 20]] }, { layer: 'S', pts: [[5999.5, -5], [5999.5, 20]] }] }, { G: 'girder', S: 'support' }, {});
+    is('DXF joining: 3000 scrambled pieces of one girder become one line of 3001 points', one.girders.map(g => g.pts.length).sort((a, b) => b - a).join(), '3001,2');
+    is('DXF joining: and its ends are the girder ends', [one.girders.find(g => g.pts.length > 2)].map(g => [g.pts[0][0], g.pts[g.pts.length - 1][0]].sort((a, b) => a - b).join())[0], '0,3000');
+    is('DXF joining: 3000 pieces that do not meet stay 3000 girders', apart.girders.length, 3000);
+    is('DXF joining: both in well under two seconds', Date.now() - t0 < 2000, true); }
   // 60° skew, straight: bearings read 60°, cross-frames normal to the girders and staggered, unbraced length within the spacing
   const S = G.build({ mode: 'concentric', concentric: { R: 0, nG: 4, spacing: 10, spans: [120, 120], skews: [60, 60, 60], ext: 1, crossframes: { spacing: 20 } } });
   near('60° skew: bearing skew, deg', S.girders[0].brg[1].skew, 60, 1e-6);
@@ -695,6 +706,12 @@ guard('Audit batch 2: lap splices', () => {
   is('lap: λer on laps is reported as the user\'s choice', L.compute('10', '#8', Object.assign({ asRatio: 2, pctSpliced: 50, erOnLaps: true }, base)).warnings.some(w => /by your choice/.test(w)), true);
 });
 
+guard('Back-check 03-9: culvert solvers refuse an unstable frame', () => {
+  const M = load('concrete-box-culvert').CulvMulti, err = f => { try { f(); return ''; } catch (e) { return e.message; } };
+  const nodes = [[0, 0], [10, 0]], mems = [{ i: 0, j: 1, h: 12, name: 'm' }], sets = [{ loads: {}, nodal: [{ node: 1, fy: -1 }] }];
+  is('a member pinned at one end only (free to spin) is refused as not stable', /not stable as entered/.test(err(() => M.solveGen(nodes, mems, [0, 1], 500000, sets))), true);
+  is('the same member fixed at that end solves', err(() => M.solveGen(nodes, mems, [0, 1, 2], 500000, sets)), '');
+});
 guard('Audit batch 2: culvert detailing in the verdict', () => {
   const B = load('concrete-box-culvert').CulvCheck, z = { bar: '#6', s: 6 };
   const run = (Tb, h) => { const reinf = Object.assign({}, B.defaults().reinf, { a1: z, v: z }); if (h) reinf.h = h;
@@ -792,6 +809,7 @@ guard('Audit back-check (December 2026)', () => {
     const { G, RT, F, AT } = globalThis.__csi, files = ['steel', 'long', 'short'].map(w => ({ name: w + '.xlsx', model: G.csiModel(F, AT, RT, w, {}) }));
     const map = JSON.parse(JSON.stringify(G.companionMap(F, AT, RT, files, { name: 'T' })));
     is('companion map: every CSiBridge cross-frame member named, with its grid frame', map.frames.length === files[0].model.XF.length && map.frames.every(f => F.crossframes.some(c => c.id === f.cf)), true);
+    is('companion map: a map the grillage writes passes the Companion checks', (() => { try { load('csi-companion').CSC.checkMap(map); return ''; } catch (e) { return e.message; } })(), '');
     const sumR = c => Object.values(map.grid[c].reac).reduce((s, v) => s + v, 0);
     is('companion map: the grid carries each test truck whole (72 kip)', Object.keys(map.grid).filter(c => /^TR_/.test(c)).every(c => Math.abs(sumR(c) - 72) < 0.01), true);
     near('companion map: DC1 steel reactions are the grid stage\'s, kip', sumR('DC1_STEEL'), RT.res.steel.reac.reduce((s, r) => s + r.R, 0), 0.01);
@@ -840,7 +858,7 @@ guard('Audit back-check (December 2026)', () => {
     near('companion units: a 1 in. deflection read in inches stays 1 in.', K.byCase[k].cuts[0].wc, 1, 1e-9, 'audit S08: was 12');
     near('companion units: 100 kN reads as 22.48 kip', K.byCase[k].reac[0].csi, 100 / 4.4482216, 1e-6, 'audit 03-2');
     D = C.newData();
-    is('companion: a #VALUE! cell rejects the workbook', /not numbers: Joint Reactions, row 5: F3 "#VALUE!"/.test(await fail(D, [T('Joint Reactions', ['Joint', 'OutputCase', 'F3'], ['Text', 'Text', 'Kip'], [['J', 'D', 100], ['Z', 'E', '#VALUE!']])])), true);
+    is('companion: a #VALUE! cell rejects the workbook', /could not be read: Joint Reactions, row 5: F3 "#VALUE!"/.test(await fail(D, [T('Joint Reactions', ['Joint', 'OutputCase', 'F3'], ['Text', 'Text', 'Kip'], [['J', 'D', 100], ['Z', 'E', '#VALUE!']])])), true);
     is('companion: and leaves nothing of it behind', D.reac.size + D.files.length + D.cases.size, 0);
     is('companion: a unit it does not read rejects the workbook', /not a unit this page reads/.test(await fail(D, [T('Joint Reactions', ['Joint', 'OutputCase', 'F3'], ['Text', 'Text', 'kN-m'], [['J', 'D', 100]])])), true);
     is('companion: a table without OutputCase is rejected', /no OutputCase column/.test(await fail(D, [T('Joint Reactions', ['Joint', 'F3'], ['Text', 'Kip'], [['J', 100]])])), true);
@@ -854,6 +872,15 @@ guard('Audit back-check (December 2026)', () => {
     K = C.compare(map, D); is('companion: a force reversed in sign is counted apart, not in the ratio', K.cases[0].rev === 1 && K.cases[0].med === 1, true);
     D = C.newData(); await C.addWorkbook(D, map, await wb([T('Joint Reactions', ['Joint', 'OutputCase', 'F3'], ['Text', 'Text', 'Kip'], [['J', k, 5]])]), 'p.xlsx');
     is('companion: ΣR is not shown from part of the bearings', C.compare(map, D).cases[0].Rc, null);
+    // back-check 03-2 and 03-10: a blank name rejects the workbook; a map with an empty dictionary, a repeated name or a joint it does not list is refused
+    D = C.newData();
+    is('companion: a blank joint name rejects the workbook', /Joint Reactions, row 5: Joint is blank/.test(await fail(D, [T('Joint Reactions', ['Joint', 'OutputCase', 'F3'], ['Text', 'Text', 'Kip'], [['J', k, 5], ['', k, 5]])])), true);
+    is('companion: a blank load case name rejects the workbook', /row 4: OutputCase is blank/.test(await fail(D, [T('Element Forces - Frames', ['Frame', 'OutputCase', 'P'], ['Text', 'Text', 'Kip'], [['F', ' ', 10]])])), true);
+    const bad = f => { const m = JSON.parse(JSON.stringify(map)); f(m); try { C.checkMap(m); return ''; } catch (e) { return e.message; } };
+    is('companion map: a null grid dictionary is refused', /grid results for DW are not complete/.test(bad(m => { m.grid.DW.reac = null; })), true);
+    is('companion map: a cross-frame listed twice is refused', /cross-frame F is listed twice/.test(bad(m => { m.frames[1].name = 'F'; })), true);
+    is('companion map: a shell edge on a joint the cut does not list is refused', /names a joint it does not list/.test(bad(m => { m.models[0].cuts[0].segs[0].b = 'zz'; })), true);
+    is('companion map: the test map itself is accepted', bad(() => {}), '');
   } catch (err) { is('Audit batch 3: Companion', err.message, 'no error'); } })();
   // audit batch 4 (December 2026): file readers fail fast and whole on damaged or crafted input
   await (async () => { try {
@@ -879,7 +906,30 @@ guard('Audit back-check (December 2026)', () => {
     const cut = good.slice(), txt = new TextDecoder('latin1').decode(cut), at = txt.lastIndexOf('</row>');
     new TextEncoder().encode('<row >').forEach((c, i) => { cut[at + i] = c; });
     let msg = ''; try { await C.readTables(cut, () => () => {}); } catch (e) { msg = e.message; }
+    is('workbook: a part whose bytes no longer match its check value is refused as damaged (back-check 03-5)', /damaged: xl\/worksheets\/sheet1\.xml does not match/.test(msg), true);
+    // the same cut with its check values made to match (as a writer that stopped part way might leave it): the row check still holds
+    const r16 = (b, o) => b[o] | b[o + 1] << 8, r32 = (b, o) => (b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24) >>> 0, w32 = (b, o, v) => { for (let k = 0; k < 4; k++) b[o + k] = v >>> (8 * k) & 255; };
+    const crc = u => { let c = 0xFFFFFFFF; for (const x of u) { c ^= x; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; } return (c ^ 0xFFFFFFFF) >>> 0; };
+    for (let k = 0, q = r32(cut, cut.length - 6); k < r16(cut, cut.length - 12); k++) { const cs = r32(cut, q + 20), off = r32(cut, q + 42), lo = off + 30 + r16(cut, off + 26) + r16(cut, off + 28);
+      if (r16(cut, q + 10) === 0) { const v = crc(cut.subarray(lo, lo + cs)); w32(cut, q + 16, v); w32(cut, off + 14, v); } q += 46 + r16(cut, q + 28) + r16(cut, q + 30) + r16(cut, q + 32); }
+    msg = ''; try { await C.readTables(cut, () => () => {}); } catch (e) { msg = e.message; }
     is('workbook: a sheet that ends part way through a row is refused', /ends part way through a row/.test(msg), true);
+    // compressed parts (Excel's usual form): the workbook rezipped with deflate; then one byte of the sheet's check value changed
+    const zlib = require('zlib'), stored = await G.xlsxSheets([{ name: 'a', rows: [['TABLE:  Joint Reactions'], ['Joint', 'OutputCase', 'F3'], ['Text', 'Text', 'Kip'], ...Array.from({ length: 4000 }, (_, i) => ['J' + i, 'D', i])] }]);
+    const rezip = ents => { const loc = [], dir = []; let at = 0;
+      ents.forEach(x => { const nm = Buffer.from(x.name), z = zlib.deflateRawSync(x.data), h = Buffer.alloc(30), d = Buffer.alloc(46);
+        h.writeUInt32LE(0x04034b50, 0); h.writeUInt16LE(20, 4); h.writeUInt16LE(8, 8); h.writeUInt32LE(crc(x.data), 14); h.writeUInt32LE(z.length, 18); h.writeUInt32LE(x.data.length, 22); h.writeUInt16LE(nm.length, 26);
+        d.writeUInt32LE(0x02014b50, 0); d.writeUInt16LE(20, 4); d.writeUInt16LE(20, 6); d.writeUInt16LE(8, 10); d.writeUInt32LE(crc(x.data), 16); d.writeUInt32LE(z.length, 20); d.writeUInt32LE(x.data.length, 24); d.writeUInt16LE(nm.length, 28); d.writeUInt32LE(at, 42);
+        loc.push(h, nm, z); dir.push(d, nm); at += 30 + nm.length + z.length; });
+      const cdb = Buffer.concat(dir), end = Buffer.alloc(22); end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(ents.length, 8); end.writeUInt16LE(ents.length, 10); end.writeUInt32LE(cdb.length, 12); end.writeUInt32LE(at, 16);
+      return new Uint8Array(Buffer.concat([...loc, cdb, end])); };
+    const big = rezip(C.zipEntries(stored));
+    let nBig = 0; await C.readTables(big, () => () => { nBig++; });
+    is('workbook: a compressed sheet passes its size and check value and is read whole', C.zipEntries(big).every(x => x.method === 8) && nBig === 4000, true);
+    const bigBad = big.slice(), sheet = C.zipEntries(bigBad).findIndex(x => /sheet1\.xml$/.test(x.name)); let q = r32(bigBad, bigBad.length - 6);
+    for (let k = 0; k < sheet; k++) q += 46 + r16(bigBad, q + 28) + r16(bigBad, q + 30) + r16(bigBad, q + 32);
+    bigBad[q + 16] ^= 1; msg = ''; try { await C.readTables(bigBad, () => () => {}); } catch (e) { msg = e.message; }
+    is('workbook: a compressed sheet whose check value does not match is refused as damaged', /damaged: xl\/worksheets\/sheet1\.xml/.test(msg), true);
   } catch (err) { is('Audit batch 4: file readers', err.message, 'no error'); } })();
   // back-check (December 2026): equal-length beams keep their own refined LFD losses; reverse shear without Vp
   await (async () => { try {

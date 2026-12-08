@@ -3302,7 +3302,7 @@ const EXAMPLES = [
 let state = { fam: 'I', models: { I: clone(EXAMPLES[0].m), deck: clone(EXAMPLES.find(e => e.id === 'dg35').m) }, view: { chart: 'flex', table: 'poi' } };
 const safeParse = t => { if (String(t).length > 2e7) throw new Error('the file is over 20 MB'); return JSON.parse(t, (k, v) => (k === '__proto__' || k === 'constructor' || k === 'prototype' ? undefined : v)); }; // data only: no prototype keys
 try { const s = safeParse(localStorage.getItem(STORE) || 'null'); if (s && s.models && typeof s.models.I === 'object' && typeof s.models.deck === 'object') state = Object.assign(state, s); } catch (e) { /* storage unavailable */ }
-const save = () => { try { localStorage.setItem(STORE, JSON.stringify(state)); } catch (e) { /* ignore */ } };
+const save = () => { try { localStorage.setItem(STORE, JSON.stringify(state)); } catch (e) { if (window.bseSaveFailed) window.bseSaveFailed(); } };
 const M = () => state.models[state.fam];
 
 // ---------------- path helpers ----------------
@@ -4065,6 +4065,7 @@ function loadModelText(txt, what) {
 }
 function readModelFile(file) {
   if (!file) return;
+  if (file.size > 2e7) { $('#iostat').textContent = 'Could not load ' + file.name + ': the file is over 20 MB.'; return; } // checked before the file is read
   const fr = new FileReader();
   fr.onload = () => loadModelText(String(fr.result || ''), file.name);
   fr.onerror = () => { $('#iostat').textContent = 'Could not read ' + file.name + '.'; };
@@ -4236,9 +4237,20 @@ setFam(state.fam);
     const col = [...tr.children].indexOf(td), hr = tb.tHead && tb.tHead.rows[tb.tHead.rows.length - 1];
     const ch = hr && hr.cells[col] ? hr.cells[col].textContent.trim() : '';
     const first = tr.cells[0], rowTxt = first && first !== td && !first.querySelector('input,select,textarea') ? first.textContent.trim() : '';
-    const row = (tb.closest('fieldset') && tb.closest('fieldset').querySelector('legend') ? tb.closest('fieldset').querySelector('legend').firstChild.textContent.trim().replace(/s$/, '') + ' ' : 'Row ') + (rowTxt || (tr.sectionRowIndex + 1));
+    // a table that has its own name (a caption, an aria-label, or a heading just above it, as "Top longitudinal") puts that
+    // name first, so two tables under one heading (top and bottom bar zones) give their inputs different names
+    const prev = tb.previousElementSibling, own = tb.getAttribute('aria-label') || (tb.caption && tb.caption.textContent.trim()) || (prev && /^H[2-6]$/.test(prev.tagName) ? prev.textContent.trim() : '');
+    const row = own ? own + ', row ' + (rowTxt || (tr.sectionRowIndex + 1)) : (tb.closest('fieldset') && tb.closest('fieldset').querySelector('legend') ? tb.closest('fieldset').querySelector('legend').firstChild.textContent.trim().replace(/s$/, '') + ' ' : 'Row ') + (rowTxt || (tr.sectionRowIndex + 1));
     el.setAttribute('aria-label', row + (ch ? ', ' + ch : '')); };
   const all = () => document.querySelectorAll('table input:not([type=hidden]), table select, table textarea').forEach(name);
   new MutationObserver(all).observe(document.body, { childList: true, subtree: true }); all();
 })();</script>
+<script id="bse-save-note">/* the input is kept in this browser as it is typed; when the browser refuses (storage full, blocked or private), say so
+   once rather than let the next visit open without it */
+window.bseSaveFailed = () => { if (window.bseSaveFailed.shown) return; window.bseSaveFailed.shown = true;
+  const n = document.createElement('div'); n.id = 'bseSaveNote'; n.setAttribute('role', 'status');
+  n.style.cssText = 'margin:8px max(16px, env(safe-area-inset-left, 0px));padding:8px 12px;border:1px solid currentColor;border-radius:2px;font:13px/1.45 system-ui,sans-serif';
+  n.textContent = 'This browser did not keep your input (its storage is full, blocked or private). It stays on screen for now: save it to a file to keep it.';
+  const h = document.querySelector('header'); if (h) h.after(n); else document.body.prepend(n); };
+</script>
 </body></html>

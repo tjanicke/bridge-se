@@ -863,12 +863,14 @@ const DEFAULT = () => ({
 // a saved or opened model is data only: keys that would reach object prototypes are dropped, and the spans and segments are
 // checked before the model replaces the one on screen or in the browser's storage
 const safeParse = t => { if (String(t).length > 5e6) throw new Error('the file is over 5 MB'); return JSON.parse(t, (k, v) => (k === '__proto__' || k === 'constructor' || k === 'prototype' ? undefined : v)); };
+// the editor, a saved beam and an opened file share these limits
+const MAX_SPANS = 20, MAX_SEGS = 200;
 function checkModel(o) {
   const pos = (v, what) => { if (typeof v === 'boolean' || v === null || String(v).trim() === '' || !(+v > 0) || !isFinite(+v)) throw new Error(what + ' must be a number greater than zero'); };
   if (!o || typeof o !== 'object' || !Array.isArray(o.spans) || !Array.isArray(o.segments)) throw new Error('it needs spans and segments');
-  if (!o.spans.length || o.spans.length > 20) throw new Error('it needs 1 to 20 spans');
+  if (!o.spans.length || o.spans.length > MAX_SPANS) throw new Error('it needs 1 to ' + MAX_SPANS + ' spans');
   o.spans.forEach((L, i) => pos(L, 'span ' + (i + 1)));
-  if (!o.segments.length || o.segments.length > 200) throw new Error('it needs 1 to 200 segments');
+  if (!o.segments.length || o.segments.length > MAX_SEGS) throw new Error('it needs 1 to ' + MAX_SEGS + ' segments');
   o.segments.forEach((g, i) => { if (!g || typeof g !== 'object') throw new Error('segment ' + (i + 1) + ' is not valid'); pos(g.len, 'segment ' + (i + 1) + ' length'); pos(g.E, 'segment ' + (i + 1) + ' E'); pos(g.I1, 'segment ' + (i + 1) + ' I');
     if (g.I2 != null && String(g.I2).trim() !== '') pos(g.I2, 'segment ' + (i + 1) + ' I at the end'); });
   if (o.options != null && typeof o.options !== 'object') throw new Error('the options are not valid');
@@ -879,6 +881,8 @@ function adopt(o) {
   const d = DEFAULT(), had = o.options && o.options.legal, n = Object.assign(d, o, { options: Object.assign(d.options, o.options || {}) });
   n.options.hl93 = Object.assign(DEFAULT().options.hl93, n.options.hl93); n.options.hs = Object.assign(DEFAULT().options.hs, n.options.hs);
   n.options.legal = Object.assign(LEGAL_DEF(), had || { on:false }); if (!Array.isArray(n.options.permits)) n.options.permits = [];
+  n.options.permits = n.options.permits.filter(p => p && typeof p === 'object' && !Array.isArray(p));
+  ['hl93', 'hs', 'legal'].forEach(k => { if (!n.options[k] || typeof n.options[k] !== 'object') n.options[k] = k === 'legal' ? LEGAL_DEF() : DEFAULT().options[k]; });
   return n;
 }
 let S, startNote = '';
@@ -893,7 +897,7 @@ const f1 = v => { v = Number(v); return (Math.abs(v) < 0.05 ? 0 : v).toFixed(1);
 const f2 = v => Number(v).toFixed(2);
 const getP = (o, p) => p.split('.').reduce((a, k) => a == null ? a : a[k], o);
 const setP = (o, p, v) => { const k = p.split('.'); const last = k.pop(); const t = k.reduce((a, q) => a[q], o); t[last] = v; };
-const save = () => { try { localStorage.setItem(STORE, JSON.stringify(S)) } catch(e) {} };
+const save = () => { try { localStorage.setItem(STORE, JSON.stringify(S)) } catch (e) { if (window.bseSaveFailed) window.bseSaveFailed(); } };
 
 /* ======================= INPUT PANEL ======================= */
 const inp = (path, cls = 'n', type = 'text', extra = '') => `<input type="${type}" class="${cls}" data-path="${path}" value="${esc(getP(S, path))}" ${extra}>`;
@@ -914,7 +918,7 @@ function renderInputs() {
     <table class="edit"><thead><tr><th></th><th>Length (ft)</th><th></th></tr></thead><tbody>
     ${S.spans.map((L, i) => `<tr><td class="idx">${i + 1}</td><td>${inp('spans.' + i, 'n', 'number', 'step="any" min="0"')}</td><td class="x">${S.spans.length > 1 ? `<button class="xbtn" data-act="del-span" data-i="${i}" aria-label="Remove span ${i + 1}">×</button>` : ''}</td></tr>`).join('')}
     </tbody></table>
-    <div class="tools"><button class="btn sm" data-act="add-span">+ Span</button></div>
+    <div class="tools"><button class="btn sm" data-act="add-span" ${S.spans.length >= MAX_SPANS ? 'disabled title="The limit is ' + MAX_SPANS + ' spans"' : ''}>+ Span</button></div>
   </fieldset>
   <fieldset><legend>Segments (E, I) <span class="sp"></span><span class="muted num" id="segTot">${f2(segTot)} ft</span></legend>
     <table class="edit"><thead><tr><th></th><th>Length ft</th><th>E ksi</th><th>I start in⁴</th><th>I end in⁴</th><th></th></tr></thead><tbody>
@@ -925,7 +929,7 @@ function renderInputs() {
       <td>${inp(`segments.${i}.I2`, 'n', 'number', 'step="any" min="0" placeholder="= start"')}</td>
       <td class="x">${S.segments.length > 1 ? `<button class="xbtn" data-act="del-seg" data-i="${i}" aria-label="Remove segment ${i + 1}">×</button>` : ''}</td></tr>`).join('')}
     </tbody></table>
-    <div class="tools"><button class="btn sm" data-act="add-seg">+ Segment</button><button class="btn sm ghost" data-act="seg-auto" title="Replace segments with one per span using segment 1's E and I">One per span</button><button class="btn sm ghost" data-act="seg-fill" title="Stretch the last segment so segments match the span total">Fit last to total</button></div>
+    <div class="tools"><button class="btn sm" data-act="add-seg" ${S.segments.length >= MAX_SEGS ? 'disabled title="The limit is ' + MAX_SEGS + ' segments"' : ''}>+ Segment</button><button class="btn sm ghost" data-act="seg-auto" title="Replace segments with one per span using segment 1's E and I">One per span</button><button class="btn sm ghost" data-act="seg-fill" title="Stretch the last segment so segments match the span total">Fit last to total</button></div>
     <div id="segChk">${segCheck()}</div>
     <div class="hint">Segments run left to right from the first support. Leave “I end” blank for constant I; enter it to vary I linearly (haunches).</div>
   </fieldset>
@@ -1059,9 +1063,9 @@ function refreshChecks() {
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-act]'); if (!b) return;
   const i = +b.dataset.i, a = b.dataset.act;
-  if (a === 'add-span') { S.spans.push(S.spans[S.spans.length - 1] || 100); }
+  if (a === 'add-span') { if (S.spans.length >= MAX_SPANS) return; S.spans.push(S.spans[S.spans.length - 1] || 100); }
   else if (a === 'del-span') S.spans.splice(i, 1);
-  else if (a === 'add-seg') { const g = S.segments[S.segments.length - 1] || { E:29000, I1:50000 }; S.segments.push({ len:20, E:g.E, I1:g.I1, I2:'' }); }
+  else if (a === 'add-seg') { if (S.segments.length >= MAX_SEGS) return; const g = S.segments[S.segments.length - 1] || { E:29000, I1:50000 }; S.segments.push({ len:20, E:g.E, I1:g.I1, I2:'' }); }
   else if (a === 'del-seg') S.segments.splice(i, 1);
   else if (a === 'seg-auto') { const g = S.segments[0] || { E:29000, I1:50000 }; S.segments = S.spans.map(L => ({ len:L, E:g.E, I1:g.I1, I2:'' })); }
   else if (a === 'seg-fill') { const tot = S.spans.reduce((x, y) => x + (+y || 0), 0); const rest = S.segments.slice(0, -1).reduce((x, y) => x + (+y.len || 0), 0); const L = +(tot - rest).toFixed(4); if (L > 0) S.segments[S.segments.length - 1].len = L; }
@@ -1490,7 +1494,7 @@ function drawBeam() {
 /* ---------- CSV ---------- */
 function exportCSV() {
   if (!RES || RES.errors) { alert('Run a valid analysis first.'); return; }
-  const m = RES.model, fams = RES.families, q = v => { const t = String(v ?? ''); return `"${(/^[=+\-@\t\r]/.test(t) ? "'" : '') + t.replace(/"/g, '""')}"`; }; // text quoted; a leading = + - @ made inert
+  const m = RES.model, fams = RES.families, q = v => { const t = String(v ?? ''); return `"${(/^\s*[=+\-@]|^[\t\r]/.test(t) ? "'" : '') + t.replace(/"/g, '""')}"`; }; // text quoted; a leading = + - @ made inert
   const L = [];
   L.push(['Project', q(S.project.name)].join(','), ['Notes', q(S.project.notes)].join(','));
   L.push(['Spans (ft)', ...m.spans].join(','));
@@ -1539,10 +1543,21 @@ if (startNote) { const n = document.createElement('div'); n.className = 'msg war
     const col = [...tr.children].indexOf(td), hr = tb.tHead && tb.tHead.rows[tb.tHead.rows.length - 1];
     const ch = hr && hr.cells[col] ? hr.cells[col].textContent.trim() : '';
     const first = tr.cells[0], rowTxt = first && first !== td && !first.querySelector('input,select,textarea') ? first.textContent.trim() : '';
-    const row = (tb.closest('fieldset') && tb.closest('fieldset').querySelector('legend') ? tb.closest('fieldset').querySelector('legend').firstChild.textContent.trim().replace(/s$/, '') + ' ' : 'Row ') + (rowTxt || (tr.sectionRowIndex + 1));
+    // a table that has its own name (a caption, an aria-label, or a heading just above it, as "Top longitudinal") puts that
+    // name first, so two tables under one heading (top and bottom bar zones) give their inputs different names
+    const prev = tb.previousElementSibling, own = tb.getAttribute('aria-label') || (tb.caption && tb.caption.textContent.trim()) || (prev && /^H[2-6]$/.test(prev.tagName) ? prev.textContent.trim() : '');
+    const row = own ? own + ', row ' + (rowTxt || (tr.sectionRowIndex + 1)) : (tb.closest('fieldset') && tb.closest('fieldset').querySelector('legend') ? tb.closest('fieldset').querySelector('legend').firstChild.textContent.trim().replace(/s$/, '') + ' ' : 'Row ') + (rowTxt || (tr.sectionRowIndex + 1));
     el.setAttribute('aria-label', row + (ch ? ', ' + ch : '')); };
   const all = () => document.querySelectorAll('table input:not([type=hidden]), table select, table textarea').forEach(name);
   new MutationObserver(all).observe(document.body, { childList: true, subtree: true }); all();
 })();</script>
+<script id="bse-save-note">/* the input is kept in this browser as it is typed; when the browser refuses (storage full, blocked or private), say so
+   once rather than let the next visit open without it */
+window.bseSaveFailed = () => { if (window.bseSaveFailed.shown) return; window.bseSaveFailed.shown = true;
+  const n = document.createElement('div'); n.id = 'bseSaveNote'; n.setAttribute('role', 'status');
+  n.style.cssText = 'margin:8px max(16px, env(safe-area-inset-left, 0px));padding:8px 12px;border:1px solid currentColor;border-radius:2px;font:13px/1.45 system-ui,sans-serif';
+  n.textContent = 'This browser did not keep your input (its storage is full, blocked or private). It stays on screen for now: save it to a file to keep it.';
+  const h = document.querySelector('header'); if (h) h.after(n); else document.body.prepend(n); };
+</script>
 </body>
 </html>

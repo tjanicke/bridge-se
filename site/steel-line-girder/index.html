@@ -5201,14 +5201,23 @@ function migrate(m){
   return m;
 }
 // I-girder and tub inputs are kept separately in the browser; the girder-type switch moves between them
-const STORE={i:'lgc-model-v1',tub:'lgc-tub-v1'}, KIND_KEY='lgc-kind';
+const STORE={i:'lgc-model-v1',tub:'lgc-tub-v1'}, KIND_KEY='lgc-kind', MAX_SPANS=20; // the editor and an opened or saved girder share the span limit
 const kindOf=m=>m&&m.kind==='tub'?'tub':'i';
 let model=null, impNotes=null, startKind='i';
 try{ if(localStorage.getItem(KIND_KEY)==='tub') startKind='tub'; }catch(e){}
-function storedModel(k){ try{ const s=localStorage.getItem(STORE[k]); if(s){ const m=JSON.parse(s,(q,v)=>q==='__proto__'||q==='constructor'||q==='prototype'?undefined:v); if(kindOf(m)===k) return checkModel(m); } }catch(e){} return null; } // a saved girder that fails the file checks is not used
+// a saved girder that fails the file checks is not used: it is copied to a separate key and the page says so
+let startNote='';
+function storedModel(k){ let s=null; try{ s=localStorage.getItem(STORE[k]); }catch(e){ return null; } if(!s) return null;
+  try{ const m=JSON.parse(s,(q,v)=>q==='__proto__'||q==='constructor'||q==='prototype'?undefined:v); return kindOf(m)===k?checkModel(m):null; }
+  catch(e){ try{ localStorage.setItem(STORE[k]+'-unreadable',s); }catch(_){}
+    startNote='The '+(k==='tub'?'tub':'I-girder')+' input saved in this browser could not be used ('+String(e&&e.message||'it could not be read').replace(/\.$/,'')+'), so the example is shown. The old input is kept under "'+STORE[k]+'-unreadable" until another unreadable save replaces it.';
+    return null; } }
 const defaultModel=k=>(k||kindOf(model))==='tub'?migrate(EXAMPLES.tub5()):withDeckWeight(migrate(window.LG_EXAMPLES?EXAMPLES.b7u2():EXAMPLES.pg3()));
 model=storedModel(startKind); model=model?migrate(model):defaultModel(startKind);
-function saveModel(){ try{ localStorage.setItem(STORE[kindOf(model)],JSON.stringify(model)); localStorage.setItem(KIND_KEY,kindOf(model)); }catch(e){} }
+function showStartNote(){ if(!startNote) return; let n=document.getElementById('startNote');
+  if(!n){ n=document.createElement('div'); n.id='startNote'; n.className='warnbox'; n.setAttribute('role','status'); n.style.margin='8px max(16px, env(safe-area-inset-left, 0px))'; const h=document.querySelector('header'); if(h) h.after(n); else document.body.prepend(n); }
+  n.textContent=startNote; startNote=''; }
+function saveModel(){ try{ localStorage.setItem(STORE[kindOf(model)],JSON.stringify(model)); localStorage.setItem(KIND_KEY,kindOf(model)); }catch (e) { if (window.bseSaveFailed) window.bseSaveFailed(); } }
 let res=null, resOther=null, selI=null;
 const $=id=>document.getElementById(id);
 const fmt=(v,d=1)=>v===Infinity?'∞':v===-Infinity?'−∞':(v==null||!isFinite(v))?'—':(Math.abs(v)<5e-13?0:v).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
@@ -5404,7 +5413,7 @@ function renderRail(){
   ${LFD?'':liveGroup()}
   <details class="grp" open><summary>Spans</summary><div class="gbody">
     <div class="fields">${spanRows}</div>
-    <div class="toolbar"><button id="addSpan">Add span</button><span class="status">Total ${fmt(model.spans.reduce((a,b)=>a+ +b,0),1)} ft</span></div>
+    <div class="toolbar"><button id="addSpan" ${model.spans.length>=MAX_SPANS?'disabled title="The limit is '+MAX_SPANS+' spans"':''}>Add span</button><span class="status">Total ${fmt(model.spans.reduce((a,b)=>a+ +b,0),1)} ft</span></div>
   </div></details>
   <details class="grp" open><summary>Sections</summary><div class="gbody">
     <p class="hint">${TUB?'One tub: two top flanges, two inclined webs and the box flange. D is the web depth along the slope. Dimensions in inches; type decimals or fractions (11/16, 1 3/4). Blank Fy uses the global Fy; a stiffener table overrides do.':'Dimensions in inches; type decimals or fractions (11/16, 1 3/4). Blank Fy uses the global Fy; a stiffener table overrides do. Rolled shapes fill from the list; check dimensions against AISC.'}</p>
@@ -5625,7 +5634,7 @@ function onRailInput(ev){
 function onRailClick(ev){
   const t=ev.target.closest('button'); if(!t) return;
   const L=model.spans.reduce((a,b)=>a+ +b,0);
-  if(t.id==='addSpan'){ model.spans.push(model.spans[model.spans.length-1]||100); const last=model.ranges[model.ranges.length-1]; if(last) last.to=model.spans.reduce((a,b)=>a+ +b,0); }
+  if(t.id==='addSpan'){ if(model.spans.length>=MAX_SPANS) return; model.spans.push(model.spans[model.spans.length-1]||100); const last=model.ranges[model.ranges.length-1]; if(last) last.to=model.spans.reduce((a,b)=>a+ +b,0); }
   else if(t.dataset.delspan!=null){ model.spans.splice(+t.dataset.delspan,1); const T=model.spans.reduce((a,b)=>a+ +b,0); model.ranges=model.ranges.filter(r=>r.from<T); if(model.ranges.length) model.ranges[model.ranges.length-1].to=T; }
   else if(t.id==='addPlate'){ const n=nextId('G'); model.sections.push({id:n,name:'New plate girder',type:'plate',bt:16,tt:1,D:54,tw:0.5625,bb:18,tb:1.25,do:0}); }
   else if(t.id==='addTub'){ const b=model.sections[model.sections.length-1]||{}; model.sections.push({id:nextId('T'),name:'New tub section',type:'tub',bt:b.bt??18,tt:b.tt??1,D:b.D??72,tw:b.tw??0.5625,bb:b.bb??84,tb:b.tb??1,do:0}); }
@@ -5644,7 +5653,7 @@ function nextId(p){let i=1;while(model.sections.some(s=>s.id===p+i))i++;return p
 function switchKind(k){
   if(kindOf(model)===k) return;
   saveModel();
-  const m=storedModel(k); model=m?migrate(m):defaultModel(k);
+  const m=storedModel(k); model=m?migrate(m):defaultModel(k); showStartNote();
   selI=null; $('impBox').hidden=true; $('errBox').hidden=true; fillReport(); renderRail(); syncEdition(); run(); refreshIO(true);
 }
 function syncEdition(){
@@ -6199,14 +6208,15 @@ function select(i,scroll){
 
 // ---------- import ----------
 function importText(txt,name){
+  const prev=model;
   try{
     const imp=MDXParse.parseMDX(txt);
-    const m=migrate(imp.model); const prevTub=model.kind==='tub'; if(!prevTub){ m.code.edition=String(model.code.edition); m.fatigue=structuredClone(model.fatigue); m.deflection=structuredClone(model.deflection); }
+    const m=migrate(checkModel(imp.model)); // the same checks as an opened file, so an imported girder can be saved and reopened const prevTub=model.kind==='tub'; if(!prevTub){ m.code.edition=String(model.code.edition); m.fatigue=structuredClone(model.fatigue); m.deflection=structuredClone(model.deflection); }
     saveModel(); model=m; selI=null; renderRail(); syncEdition(); run(); fillReport();
     const items=[...(imp.notes||[]),...(imp.warnings||[])];
     $('impBox').hidden=false;
     $('impBox').innerHTML=`<b>Imported ${esc(name||'file')}</b>${imp.meta&&imp.meta.id?' · '+esc(imp.meta.id):''}. Geometry, sections, loads, bracing and stiffeners come from the file; fatigue traffic, deflection settings and the edition were kept from the inputs. Check them in the rail.${items.length?`<ul>${items.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`:''} <button id="impClose" style="margin-top:6px">Dismiss</button>`;
-  }catch(e){ $('errBox').hidden=false; $('errBox').textContent='Could not read '+(name||'that file')+': '+e.message; }
+  }catch(e){ if(model!==prev){ model=prev; try{ renderRail(); syncEdition(); run(); fillReport(); }catch(_){} } $('errBox').hidden=false; $('errBox').textContent='Could not read '+(name||'that file')+': '+e.message+(model===prev?' The girder on screen is unchanged.':''); }
 }
 
 // ---------- csv / json ----------
@@ -6215,7 +6225,7 @@ function csv(){
   res.pois.forEach(p=>{ const f=v=>v===Infinity?'inf':isFinite(v)?v.toFixed(3):'';
     rows.push([p.label,p.x.toFixed(3),p.secs.join('/'),p.MDC1.toFixed(1),p.MDC2.toFixed(1),p.MDW.toFixed(1),p.LLpos.toFixed(1),p.LLneg.toFixed(1),p.DFm.toFixed(4),p.DFv.toFixed(4),
      ...['flexure','shear','fatigue','service','construct'].map(k=>f(catMaxAt(p,k))), f(rfMinAt(p,resLFD()?(c=>!!c.rating):(c=>c.lim==='Strength I'))), f(rfMinAt(p,resLFD()?(c=>!!c.rating):(c=>c.lim==='Strength I'),'RFop'))]);});
-  const cell=v=>{ const t=String(v??''); if(/^-?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(t)||t==='inf') return t; const u=/^[=+\-@\t\r]/.test(t)?"'"+t:t; return /[",\r\n]/.test(u)?'"'+u.replace(/"/g,'""')+'"':u; };
+  const cell=v=>{ const t=String(v??''); if(/^-?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(t)||t==='inf') return t; const u=/^\s*[=+\-@]|^[\t\r]/.test(t)?"'"+t:t; return /[",\r\n]/.test(u)?'"'+u.replace(/"/g,'""')+'"':u; };
   return rows.map(r=>r.map(cell).join(',')).join('\n');
 }
 async function copyText(txt,btn,fallbackEl){
@@ -6281,7 +6291,9 @@ $('pourTbl').addEventListener('click',e=>{ const tr=e.target.closest('tr[data-i]
 $('govTbl').addEventListener('click',e=>{ const tr=e.target.closest('tr[data-i]'); if(!tr) return; select(+tr.dataset.i,true); $('detailCard').scrollIntoView({block:'start'}); });
 $('detAll').addEventListener('change',renderDetail);
 $('impBox').addEventListener('click',e=>{ if(e.target.id==='impClose') $('impBox').hidden=true; });
-$('mdxFile').addEventListener('change',e=>{ const f=e.target.files[0]; if(!f) return; const r=new FileReader(); r.onload=()=>importText(r.result,f.name); r.readAsText(f); e.target.value=''; });
+$('mdxFile').addEventListener('change',e=>{ const f=e.target.files[0]; if(!f) return; e.target.value='';
+  if(f.size>2e7){ ioStatus('Could not load '+f.name+': the file is over 20 MB.'); return; }
+  const r=new FileReader(); r.onload=()=>importText(String(r.result),f.name); r.onerror=()=>ioStatus('Could not read '+f.name+'.'); r.readAsText(f); });
 document.addEventListener('dragover',e=>{ e.preventDefault(); });
 document.addEventListener('drop',e=>{ e.preventDefault(); const f=e.dataTransfer&&e.dataTransfer.files[0]; if(!f) return; if(f.size>2e7){ ioStatus('Could not load '+f.name+': the file is over 20 MB.'); return; } const r=new FileReader(); r.onload=()=>{ const t=String(r.result); if(/^\s*\{/.test(t)) loadModelText(t,f.name); else importText(t,f.name); }; r.onerror=()=>ioStatus('Could not read '+f.name+'.'); r.readAsText(f); });
 $('example').addEventListener('change',e=>{ const k=e.target.value; if(!k) return; const ed=String(model.code.edition); saveModel(); model=withDeckWeight(migrate(EXAMPLES[k]())); if(model.kind!=='tub') model.code.edition=ed; selI=null; fillReport(); $('impBox').hidden=true; renderRail(); syncEdition(); run(); e.target.value=''; });
@@ -6299,7 +6311,7 @@ const safeParse=txt=>{ if(String(txt).length>MAX_FILE) throw new Error('the file
 function checkModel(m){
   const num=(v,what,blank)=>{ if(blank&&(v==null||v==='')) return; if(!(typeof v==='number'||typeof v==='string')||!isFinite(+v)||String(v).trim()==='') throw new Error(what+' is not a number ('+JSON.stringify(String(v).slice(0,40))+').'); };
   if(!m||typeof m!=='object'||!Array.isArray(m.spans)||!Array.isArray(m.sections)||!Array.isArray(m.ranges)) throw new Error('this is not a saved Steel Line Girder input (it needs spans, sections and ranges).');
-  if(!m.spans.length||m.spans.length>20) throw new Error('it needs 1 to 20 spans.');
+  if(!m.spans.length||m.spans.length>MAX_SPANS) throw new Error('it needs 1 to '+MAX_SPANS+' spans.');
   m.spans.forEach((L,i)=>{ num(L,'span '+(i+1)); if(!(+L>0)) throw new Error('span '+(i+1)+' must be greater than zero.'); });
   const ids=new Set();
   m.sections.forEach((q,i)=>{ if(!q||typeof q!=='object'||typeof q.id!=='string'||!q.id.trim()) throw new Error('section '+(i+1)+' has no id.'); if(ids.has(q.id)) throw new Error('section id '+q.id+' is used twice.'); ids.add(q.id);
@@ -6335,6 +6347,7 @@ $('ioReset').addEventListener('click',e=>{
 });
 $('btnCsv').addEventListener('click',e=>{ $('jsonCard').hidden=false; $('jsonTitle').textContent='Results CSV'; $('jsonTxt').value=csv(); copyText($('jsonTxt').value,e.target,$('jsonTxt')); });
 run();
+showStartNote();
 })();
 </script>
 
@@ -6374,8 +6387,13 @@ run();
   new MutationObserver(mark).observe(document.body, { childList: true, subtree: true }); mark();
   document.addEventListener('keydown', e => { if (e.key !== 'Enter' && e.key !== ' ') return; const el = e.target;
     if (!(el instanceof Element) || !el.matches(SEL) || el.matches(NATIVE) || el.closest('#rail')) return;
-    e.preventDefault(); const key = JSON.stringify(Object.assign({}, el.dataset)), tag = el.tagName; el.click();
-    requestAnimationFrame(() => { const n = [...document.querySelectorAll(SEL)].find(q => q.tagName === tag && JSON.stringify(Object.assign({}, q.dataset)) === key); if (n) n.focus(); }); });
+    e.preventDefault(); const key = JSON.stringify(Object.assign({}, el.dataset)), tag = el.tagName;
+    // where the item was: its table (by order on the page) and its nearest named container, so focus comes back to the same
+    // table when two tables list the same member or station
+    const tables = () => [...document.querySelectorAll('table')], ti = tables().indexOf(el.closest('table')), box = el.parentElement && el.parentElement.closest('[id]'), bid = box && box.id;
+    el.click();
+    requestAnimationFrame(() => { const hit = root => root && [...root.querySelectorAll(SEL)].find(q => q.tagName === tag && JSON.stringify(Object.assign({}, q.dataset)) === key);
+      const n = (ti >= 0 && hit(tables()[ti])) || (bid && hit(document.getElementById(bid))) || hit(document); if (n) n.focus(); }); });
 })();</script>
 <script id="bse-table-labels">/* each input in an editable table is named for its row and column ("Span 2, Length (ft)"), so it can be told apart
    when moving through the form with a screen reader */
@@ -6384,9 +6402,20 @@ run();
     const col = [...tr.children].indexOf(td), hr = tb.tHead && tb.tHead.rows[tb.tHead.rows.length - 1];
     const ch = hr && hr.cells[col] ? hr.cells[col].textContent.trim() : '';
     const first = tr.cells[0], rowTxt = first && first !== td && !first.querySelector('input,select,textarea') ? first.textContent.trim() : '';
-    const row = (tb.closest('fieldset') && tb.closest('fieldset').querySelector('legend') ? tb.closest('fieldset').querySelector('legend').firstChild.textContent.trim().replace(/s$/, '') + ' ' : 'Row ') + (rowTxt || (tr.sectionRowIndex + 1));
+    // a table that has its own name (a caption, an aria-label, or a heading just above it, as "Top longitudinal") puts that
+    // name first, so two tables under one heading (top and bottom bar zones) give their inputs different names
+    const prev = tb.previousElementSibling, own = tb.getAttribute('aria-label') || (tb.caption && tb.caption.textContent.trim()) || (prev && /^H[2-6]$/.test(prev.tagName) ? prev.textContent.trim() : '');
+    const row = own ? own + ', row ' + (rowTxt || (tr.sectionRowIndex + 1)) : (tb.closest('fieldset') && tb.closest('fieldset').querySelector('legend') ? tb.closest('fieldset').querySelector('legend').firstChild.textContent.trim().replace(/s$/, '') + ' ' : 'Row ') + (rowTxt || (tr.sectionRowIndex + 1));
     el.setAttribute('aria-label', row + (ch ? ', ' + ch : '')); };
   const all = () => document.querySelectorAll('table input:not([type=hidden]), table select, table textarea').forEach(name);
   new MutationObserver(all).observe(document.body, { childList: true, subtree: true }); all();
 })();</script>
+<script id="bse-save-note">/* the input is kept in this browser as it is typed; when the browser refuses (storage full, blocked or private), say so
+   once rather than let the next visit open without it */
+window.bseSaveFailed = () => { if (window.bseSaveFailed.shown) return; window.bseSaveFailed.shown = true;
+  const n = document.createElement('div'); n.id = 'bseSaveNote'; n.setAttribute('role', 'status');
+  n.style.cssText = 'margin:8px max(16px, env(safe-area-inset-left, 0px));padding:8px 12px;border:1px solid currentColor;border-radius:2px;font:13px/1.45 system-ui,sans-serif';
+  n.textContent = 'This browser did not keep your input (its storage is full, blocked or private). It stays on screen for now: save it to a file to keep it.';
+  const h = document.querySelector('header'); if (h) h.after(n); else document.body.prepend(n); };
+</script>
 </body></html>

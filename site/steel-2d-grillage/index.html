@@ -5053,23 +5053,31 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     const o = [Math.min(...gp.map(p => p[0])), Math.min(...gp.map(p => p[1]))];
     ents.forEach(e => { e.pts = e.pts.map(p => [p[0] - o[0], p[1] - o[1]]); });
     // join girder pieces into chains
-    let pieces = ents.filter(e => e.role === 'girder').map(e => e.pts.slice());
+    // (each piece's ends are filed in a grid of cells one tolerance wide, so a chain end looks only at the pieces whose ends
+    // are near it; the piece joined is the first in drawing order that meets it, as a scan of every piece would pick)
+    const pieces = ents.filter(e => e.role === 'girder').map(e => e.pts.slice()), used = new Uint8Array(pieces.length), cell = new Map();
+    const ck = p => Math.floor(p[0] / tol) + ',' + Math.floor(p[1] / tol);
+    pieces.forEach((q, j) => [q[0], q[q.length - 1]].forEach(p => { const key = ck(p); if (!cell.has(key)) cell.set(key, []); cell.get(key).push(j); }));
+    const near = p => { const cx = Math.floor(p[0] / tol), cy = Math.floor(p[1] / tol), out = [];
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) { const l = cell.get((cx + dx) + ',' + (cy + dy)); if (l) for (const j of l) if (!used[j]) out.push(j); } return out; };
     const chains = [];
-    while (pieces.length) {
-      let c = pieces.shift(), grew = true;
-      while (grew) {
-        grew = false;
-        for (let j = 0; j < pieces.length; j++) {
-          const q = pieces[j], s = c[0], e = c[c.length - 1];
-          if (dist(e, q[0]) <= tol) c = c.concat(q.slice(1));
-          else if (dist(e, q[q.length - 1]) <= tol) c = c.concat(q.slice(0, -1).reverse());
-          else if (dist(s, q[q.length - 1]) <= tol) c = q.slice(0, -1).concat(c);
-          else if (dist(s, q[0]) <= tol) c = q.slice(1).reverse().concat(c);
-          else continue;
-          pieces.splice(j, 1); grew = true; break;
-        }
+    for (let i0 = 0; i0 < pieces.length; i0++) {
+      if (used[i0]) continue; used[i0] = 1;
+      const front = [], back = pieces[i0].slice(); // the chain is front (held reversed) then back
+      for (;;) {
+        const s = front.length ? front[front.length - 1] : back[0], e = back[back.length - 1];
+        let j = -1, how = 0;
+        for (const c of [...near(e), ...near(s)].sort((a, b) => a - b)) { const q = pieces[c];
+          how = dist(e, q[0]) <= tol ? 1 : dist(e, q[q.length - 1]) <= tol ? 2 : dist(s, q[q.length - 1]) <= tol ? 3 : dist(s, q[0]) <= tol ? 4 : 0;
+          if (how) { j = c; break; } }
+        if (j < 0) break;
+        const q = pieces[j], n = q.length; used[j] = 1;
+        if (how === 1) for (let i = 1; i < n; i++) back.push(q[i]);
+        else if (how === 2) for (let i = n - 2; i >= 0; i--) back.push(q[i]);
+        else if (how === 3) for (let i = n - 2; i >= 0; i--) front.push(q[i]);
+        else for (let i = 1; i < n; i++) front.push(q[i]);
       }
-      chains.push(c);
+      chains.push(front.reverse().concat(back));
     }
     // girders run in the same direction (the direction of the longest), numbered from the left
     const longest = chains.reduce((a, b) => (poly(b).L > poly(a).L ? b : a));
@@ -7664,7 +7672,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
   try { const s = safeParse(localStorage.getItem(KEY) || 'null'); if (isDoc(s)) doc = s; else if (s) startNote = 'The bridge saved in this browser could not be used, so the example is shown.'; if (!doc.analysis) doc.analysis = AN0(); if (!doc.analysis.ll) doc.analysis.ll = { fL: 1, fR: 1 }; if (!doc.analysis.checks) doc.analysis.checks = CK0(); newOpts(doc); } catch (e) { /* private window or blocked storage */ }
   let dxf = null, dxfMap = {}, dxfScale = 0, dxfTol = 0.05; // DXF import state (not saved)
   let F = null, sel = null;
-  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(doc)); } catch (e) { /* ignore */ } };
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(doc)); } catch (e) { if (window.bseSaveFailed) window.bseSaveFailed(); } };
 
   // the input for the current mode, and its cross-frame settings
   const inputFor = m => (m === 'concentric' ? doc.concentric : m === 'alignment' ? doc.alignment : doc.xy);
@@ -8127,7 +8135,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
   // made inert with an apostrophe so a spreadsheet does not run it as a formula
   const csvCell = v => { if (v == null || (typeof v === 'number' && !isFinite(v))) return ''; if (typeof v === 'number') return String(v);
     const t = String(v); if (/^-?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(t)) return t;
-    const u = /^[=+\-@\t\r]/.test(t) ? "'" + t : t; return /[",\r\n]/.test(u) || /^\s|\s$/.test(u) ? '"' + u.replace(/"/g, '""') + '"' : u; };
+    const u = /^\s*[=+\-@]|^[\t\r]/.test(t) ? "'" + t : t; return /[",\r\n]/.test(u) || /^\s|\s$/.test(u) ? '"' + u.replace(/"/g, '""') + '"' : u; };
   function note(t) { const d = document.createElement('div'); d.className = 'msg wrn'; d.textContent = t; $('#msgs').prepend(d); }
 
   // ---------- run ----------
@@ -8980,8 +8988,13 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
   new MutationObserver(mark).observe(document.body, { childList: true, subtree: true }); mark();
   document.addEventListener('keydown', e => { if (e.key !== 'Enter' && e.key !== ' ') return; const el = e.target;
     if (!(el instanceof Element) || !el.matches(SEL) || el.matches(NATIVE) || el.closest('#rail')) return;
-    e.preventDefault(); const key = JSON.stringify(Object.assign({}, el.dataset)), tag = el.tagName; el.click();
-    requestAnimationFrame(() => { const n = [...document.querySelectorAll(SEL)].find(q => q.tagName === tag && JSON.stringify(Object.assign({}, q.dataset)) === key); if (n) n.focus(); }); });
+    e.preventDefault(); const key = JSON.stringify(Object.assign({}, el.dataset)), tag = el.tagName;
+    // where the item was: its table (by order on the page) and its nearest named container, so focus comes back to the same
+    // table when two tables list the same member or station
+    const tables = () => [...document.querySelectorAll('table')], ti = tables().indexOf(el.closest('table')), box = el.parentElement && el.parentElement.closest('[id]'), bid = box && box.id;
+    el.click();
+    requestAnimationFrame(() => { const hit = root => root && [...root.querySelectorAll(SEL)].find(q => q.tagName === tag && JSON.stringify(Object.assign({}, q.dataset)) === key);
+      const n = (ti >= 0 && hit(tables()[ti])) || (bid && hit(document.getElementById(bid))) || hit(document); if (n) n.focus(); }); });
 })();</script>
 <script id="bse-table-labels">/* each input in an editable table is named for its row and column ("Span 2, Length (ft)"), so it can be told apart
    when moving through the form with a screen reader */
@@ -8990,9 +9003,20 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     const col = [...tr.children].indexOf(td), hr = tb.tHead && tb.tHead.rows[tb.tHead.rows.length - 1];
     const ch = hr && hr.cells[col] ? hr.cells[col].textContent.trim() : '';
     const first = tr.cells[0], rowTxt = first && first !== td && !first.querySelector('input,select,textarea') ? first.textContent.trim() : '';
-    const row = (tb.closest('fieldset') && tb.closest('fieldset').querySelector('legend') ? tb.closest('fieldset').querySelector('legend').firstChild.textContent.trim().replace(/s$/, '') + ' ' : 'Row ') + (rowTxt || (tr.sectionRowIndex + 1));
+    // a table that has its own name (a caption, an aria-label, or a heading just above it, as "Top longitudinal") puts that
+    // name first, so two tables under one heading (top and bottom bar zones) give their inputs different names
+    const prev = tb.previousElementSibling, own = tb.getAttribute('aria-label') || (tb.caption && tb.caption.textContent.trim()) || (prev && /^H[2-6]$/.test(prev.tagName) ? prev.textContent.trim() : '');
+    const row = own ? own + ', row ' + (rowTxt || (tr.sectionRowIndex + 1)) : (tb.closest('fieldset') && tb.closest('fieldset').querySelector('legend') ? tb.closest('fieldset').querySelector('legend').firstChild.textContent.trim().replace(/s$/, '') + ' ' : 'Row ') + (rowTxt || (tr.sectionRowIndex + 1));
     el.setAttribute('aria-label', row + (ch ? ', ' + ch : '')); };
   const all = () => document.querySelectorAll('table input:not([type=hidden]), table select, table textarea').forEach(name);
   new MutationObserver(all).observe(document.body, { childList: true, subtree: true }); all();
 })();</script>
+<script id="bse-save-note">/* the input is kept in this browser as it is typed; when the browser refuses (storage full, blocked or private), say so
+   once rather than let the next visit open without it */
+window.bseSaveFailed = () => { if (window.bseSaveFailed.shown) return; window.bseSaveFailed.shown = true;
+  const n = document.createElement('div'); n.id = 'bseSaveNote'; n.setAttribute('role', 'status');
+  n.style.cssText = 'margin:8px max(16px, env(safe-area-inset-left, 0px));padding:8px 12px;border:1px solid currentColor;border-radius:2px;font:13px/1.45 system-ui,sans-serif';
+  n.textContent = 'This browser did not keep your input (its storage is full, blocked or private). It stays on screen for now: save it to a file to keep it.';
+  const h = document.querySelector('header'); if (h) h.after(n); else document.body.prepend(n); };
+</script>
 </body></html>

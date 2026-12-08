@@ -1139,30 +1139,40 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     const dec = new TextDecoder(), bad = () => { throw new Error('This .xlsx file is damaged (its zip directory does not match its contents).'); };
     for (let k = 0; k < n; k++) {
       if (p + 46 > e || u32(b, p) !== 0x02014b50) bad();
-      const method = u16(b, p + 10), csize = u32(b, p + 20), L = u16(b, p + 28), X = u16(b, p + 30), C = u16(b, p + 32), off = u32(b, p + 42);
+      const method = u16(b, p + 10), crc = u32(b, p + 16), csize = u32(b, p + 20), usize = u32(b, p + 24), L = u16(b, p + 28), X = u16(b, p + 30), C = u16(b, p + 32), off = u32(b, p + 42);
       if (p + 46 + L > e || off + 30 > e || u32(b, off) !== 0x04034b50) bad();
       const name = dec.decode(b.subarray(p + 46, p + 46 + L)), lo = off + 30 + u16(b, off + 26) + u16(b, off + 28);
       if (lo + csize > e) bad();
       if (method !== 0 && method !== 8) throw new Error('This workbook uses a compression this page does not read (' + name + ').');
-      out.push({ name, method, data: b.subarray(lo, lo + csize) }); p += 46 + L + X + C;
+      out.push({ name, method, crc, usize, data: b.subarray(lo, lo + csize) }); p += 46 + L + X + C;
     }
     return out;
   }
-  // text of an entry, in pieces (so a sheet of a few hundred MB is never one string)
-  const MAX_ENTRY = 1.5e9; // characters of one unzipped part
-  async function entryText(ent, onChunk) {
-    if (ent.method === 0) { onChunk(new TextDecoder().decode(ent.data)); return; }
-    let got = 0;
+  // text of an entry, in pieces (so a sheet of a few hundred MB is never one string). Every part read to its end is checked
+  // against the size and CRC-32 its zip directory gives, so a damaged part is refused rather than read; and all the parts
+  // of one workbook share one budget of unzipped bytes
+  const MAX_ENTRY = 1.5e9, MAX_BOOK = 4e9; // bytes of one unzipped part, and of all the parts read from one workbook
+  const CRC_T = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+  const crcRun = (c, u) => { for (let i = 0; i < u.length; i++) c = CRC_T[(c ^ u[i]) & 255] ^ (c >>> 8); return c; };
+  const damaged = name => new Error('This .xlsx file is damaged: ' + name + ' does not match the size or check value its zip directory gives.');
+  async function entryText(ent, onChunk, budget) {
+    const spend = k => { if (budget && (budget.left -= k) < 0) throw new Error('This workbook unzips to more than ' + (MAX_BOOK / 1e9) + ' GB of tables, more than this page reads at once.'); };
+    if (ent.method === 0) { spend(ent.data.length);
+      if ((ent.usize !== 0xFFFFFFFF && ent.data.length !== ent.usize) || ((crcRun(0xFFFFFFFF, ent.data) ^ 0xFFFFFFFF) >>> 0) !== ent.crc) throw damaged(ent.name);
+      onChunk(new TextDecoder().decode(ent.data)); return; }
     if (typeof DecompressionStream === 'undefined') throw new Error('This browser cannot unzip Excel files (no DecompressionStream).');
-    const rd = new Blob([ent.data]).stream().pipeThrough(new DecompressionStream('deflate-raw')).pipeThrough(new TextDecoderStream()).getReader();
-    for (;;) { const { value, done } = await rd.read(); if (done) break; got += value.length;
-      if (got > MAX_ENTRY) { try { await rd.cancel(); } catch (e) { /* stopping */ } throw new Error(ent.name + ' unzips to more than 1.5 billion characters.'); }
-      if (onChunk(value) === false) { try { await rd.cancel(); } catch (e) { /* stopped early */ } break; } }
+    let got = 0, c = 0xFFFFFFFF, stopped = false;
+    const tap = new TransformStream({ transform(ch, ctl) { got += ch.length;
+      if (got > MAX_ENTRY) throw new Error(ent.name + ' unzips to more than 1.5 GB.'); spend(ch.length); c = crcRun(c, ch); ctl.enqueue(ch); } });
+    const rd = new Blob([ent.data]).stream().pipeThrough(new DecompressionStream('deflate-raw')).pipeThrough(tap).pipeThrough(new TextDecoderStream()).getReader();
+    for (;;) { const { value, done } = await rd.read(); if (done) break;
+      if (onChunk(value) === false) { stopped = true; try { await rd.cancel(); } catch (e) { /* stopped early */ } break; } }
+    if (!stopped && ((ent.usize !== 0xFFFFFFFF && got !== ent.usize) || ((c ^ 0xFFFFFFFF) >>> 0) !== ent.crc)) throw damaged(ent.name);
   }
   const unx = s => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#(\d+);/g, (_, d) => String.fromCharCode(+d)).replace(/&amp;/g, '&');
-  async function sharedStrings(ents) {
+  async function sharedStrings(ents, budget) {
     const e = ents.find(x => /xl\/sharedStrings\.xml$/i.test(x.name)); if (!e) return [];
-    let s = ''; await entryText(e, c => { s += c; if (s.length > 5e8) throw new Error('the shared strings in this workbook are over 500 million characters'); });
+    let s = ''; await entryText(e, c => { s += c; if (s.length > 5e8) throw new Error('the shared strings in this workbook are over 500 million characters'); }, budget);
     // a forward reader: each <si> must close before the next opens, so malformed text fails at once instead of being
     // searched again from every opening tag
     const out = []; let at = 0;
@@ -1176,10 +1186,10 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
   // every sheet that is a CSiBridge table ("TABLE:  name" in A1, field names in row 2, units in row 3): handler(table) gives
   // a row function (or null to skip the table); rows come as arrays of cell values in field order
   async function readTables(bytes, handler, onProgress) {
-    const ents = zipEntries(bytes), sst = await sharedStrings(ents), found = [];
+    const ents = zipEntries(bytes), budget = { left: MAX_BOOK }, sst = await sharedStrings(ents, budget), found = [];
     const sheets = ents.filter(x => /xl\/worksheets\/sheet\d+\.xml$/i.test(x.name)).sort((a, b) => +a.name.match(/(\d+)\.xml$/)[1] - +b.name.match(/(\d+)\.xml$/)[1]);
     for (const sh of sheets) {
-      let buf = '', r = 0, table = null, fields = null, units = null, fn = null, skip = false, n = 0, stopped = false;
+      let buf = '', from = 0, r = 0, table = null, fields = null, units = null, fn = null, skip = false, n = 0, stopped = false;
       const cells = xml => { const row = []; xml.replace(/<c r="([A-Z]+)\d+"([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g, (_, ref, at, inner) => {
         let v = null; if (inner) { const t = (/\bt="(\w+)"/.exec(at) || [])[1], vm = /<v>([\s\S]*?)<\/v>/.exec(inner);
           if (t === 's') v = vm ? sst[+vm[1]] : null; else if (t === 'inlineStr') { const m = /<t[^>]*>([\s\S]*?)<\/t>/.exec(inner); v = m ? unx(m[1]) : ''; }
@@ -1191,12 +1201,15 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
         if (r === 3) { units = cells(xml); fn = handler({ table, fields, units }); found.push({ table, sheet: sh.name, used: !!fn }); if (!fn) { skip = true; return false; } return true; }
         fn(cells(xml)); n++; return true; };
       await entryText(sh, chunk => {
-        buf += chunk; let i;
-        while ((i = buf.indexOf('</row>')) >= 0) { const s = buf.indexOf('<row', 0); const ok = take(buf.slice(s, i)); buf = buf.slice(i + 6); if (ok === false) { stopped = true; return false; } }
+        // rows are taken by position and the rest kept once per chunk; the search for a row's end starts where the last
+        // search stopped (less the end tag's length), so a long unfinished row is not scanned again from its start
+        buf += chunk; let i, p = 0;
+        while ((i = buf.indexOf('</row>', Math.max(p, from))) >= 0) { const s = buf.indexOf('<row', p); const ok = take(buf.slice(s, i)); p = i + 6; from = 0; if (ok === false) { buf = buf.slice(p); stopped = true; return false; } }
+        buf = buf.slice(p); from = Math.max(0, buf.length - 5);
         if (buf.length > 5e7) throw new Error(sh.name + ': a row is over 50 million characters long.');
         if (onProgress && n % 20000 < 200) onProgress(table, n);
         return true;
-      });
+      }, budget);
       // a sheet that ends inside a row was cut short: its last row would be lost without a word
       if (!stopped && fn && /<row[\s>]/.test(buf)) throw new Error(sh.name + ' (' + table + ') ends part way through a row: the workbook is incomplete.');
       if (found.length && found[found.length - 1].table === table) found[found.length - 1].rows = n;
@@ -1210,11 +1223,15 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
   // a companion map from the grillage: its lists and names are checked before the page uses it
   function checkMap(j) {
     const arr = (v, what) => { if (!Array.isArray(v)) throw new Error('the map has no ' + what + ' list'); return v; }, str = v => typeof v === 'string' || typeof v === 'number';
-    arr(j.frames, 'cross-frame').forEach((f, i) => { if (!f || !str(f.name)) throw new Error('cross-frame ' + (i + 1) + ' has no name'); });
-    arr(j.bearings, 'bearing').forEach((b, i) => { if (!b || !str(b.joint)) throw new Error('bearing ' + (i + 1) + ' has no joint'); });
-    arr(j.models, 'model').forEach((m, i) => { if (!m || typeof m !== 'object') throw new Error('model ' + (i + 1) + ' is not valid'); arr(m.cases, 'case'); arr(m.cuts, 'girder cut').forEach(c => { if (!c || !Array.isArray(c.segs) || !c.joints || !Array.isArray(c.t)) throw new Error('a girder cut is not valid'); c.segs.forEach(s => arr(s.areas, 'shell')); }); });
-    if (!j.grid || typeof j.grid !== 'object') throw new Error('the map has no grid results');
-    Object.keys(j.grid).forEach(k => { const g = j.grid[k]; if (!g || typeof g.frames !== 'object' || typeof g.reac !== 'object' || typeof g.M !== 'object' || typeof g.w !== 'object') throw new Error('the grid results for ' + k + ' are not complete'); });
+    const obj = v => !!v && typeof v === 'object' && !Array.isArray(v); // null and lists are not dictionaries
+    const uniq = (list, what) => { const seen = new Set(); list.forEach(v => { const k = String(v); if (seen.has(k)) throw new Error(what + ' ' + k + ' is listed twice'); seen.add(k); }); };
+    arr(j.frames, 'cross-frame').forEach((f, i) => { if (!obj(f) || !str(f.name)) throw new Error('cross-frame ' + (i + 1) + ' has no name'); });
+    uniq(j.frames.map(f => f.name), 'cross-frame');
+    arr(j.bearings, 'bearing').forEach((b, i) => { if (!obj(b) || !str(b.joint)) throw new Error('bearing ' + (i + 1) + ' has no joint'); });
+    uniq(j.bearings.map(b => b.joint), 'bearing joint');
+    arr(j.models, 'model').forEach((m, i) => { if (!obj(m)) throw new Error('model ' + (i + 1) + ' is not valid'); arr(m.cases, 'case'); arr(m.cuts, 'girder cut').forEach(c => { if (!obj(c) || !Array.isArray(c.segs) || !obj(c.joints) || !Array.isArray(c.t)) throw new Error('a girder cut is not valid'); c.segs.forEach(s => { if (!obj(s) || !Array.isArray(c.joints[s.a]) || !Array.isArray(c.joints[s.b])) throw new Error('a girder cut names a joint it does not list'); arr(s.areas, 'shell'); }); }); });
+    if (!obj(j.grid)) throw new Error('the map has no grid results');
+    Object.keys(j.grid).forEach(k => { const g = j.grid[k]; if (!obj(g) || !obj(g.frames) || !obj(g.reac) || !obj(g.M) || !obj(g.w)) throw new Error('the grid results for ' + k + ' are not complete'); });
     return j;
   }
   function newData() { return { frames: new Map(), reac: new Map(), disp: new Map(), shells: new Map(), cases: new Set(), version: '', files: [], conflicts: [], conflictCases: new Set() }; }
@@ -1239,30 +1256,36 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     // multi-step case) is a conflict that holds the case out, as between workbooks. Frame forces repeat by station: the
     // first station of each member is used, and only a different value at that same station conflicts
     const dups = [], same0 = (a, b) => (Array.isArray(a) ? a.every((x, i) => same0(x, b[i])) : Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(a), Math.abs(b)));
+    // the values kept from one workbook are capped: only the map's members, joints and shells are kept, so a legitimate
+    // export stays far below this, and a workbook with millions of names or cases stops with a reason instead of filling the tab
+    let kept = 0; const MAX_KEPT = 2e6, MAX_CASES = 1e4;
     const put = (M, k, c, v, kind) => { let o = M.get(k); if (!o) { o = Object.create(null); M.set(k, o); }
-      if (!(c in o)) o[c] = v; else if (!same0(o[c], v) && dups.length < 200) dups.push({ kind, key: k, case: c, was: o[c], now: v, file: name + ' (repeated in the workbook)' }); };
+      if (S.cases.size > MAX_CASES) throw new Error(name + ' has more than ' + MAX_CASES.toLocaleString() + ' load cases.');
+      if (!(c in o)) { if (++kept > MAX_KEPT) throw new Error(name + ' holds more than ' + MAX_KEPT.toLocaleString() + ' results for this map: read it in parts.'); o[c] = v; } else if (!same0(o[c], v) && dups.length < 200) dups.push({ kind, key: k, case: c, was: o[c], now: v, file: name + ' (repeated in the workbook)' }); };
     const st0 = new Map();
     const need = (t, names) => { const miss = names.filter(n => col(t.fields, n) < 0); if (miss.length) { errs.push(t.table + ': no ' + miss.join(', ') + ' column'); return false; } return true; };
     const fac = (t, kind, fld, what) => { const u = t.units[col(t.fields, fld)], k = unitOf(kind, u); if (k == null) errs.push(t.table + ': ' + fld + ' in "' + (u == null ? '' : u) + '" is not a unit this page reads (' + what + ')'); return k; };
+    // an object or case name the results are filed under must be present: a blank one would file a value under the wrong name
+    const idv = (t, row, fld, v) => { const x = v == null ? '' : String(v); if (!x.trim()) { if (bad.length < 50) bad.push(t.table + ', row ' + row + ': ' + fld + ' is blank'); return null; } return x; };
     const cell = (t, row, fld, v) => { const x = numOf(v); if (!Number.isFinite(x) && bad.length < 50) bad.push(t.table + ', row ' + row + ': ' + fld + ' "' + (v == null ? '' : v) + '"'); return x; };
     const res = await readTables(bytes, t => {
       const f = t.fields; let row = 3;
       if (t.table === 'Program Control') { const iV = col(f, 'Version'), iN = col(f, 'ProgramName'); return r => { S.version = (r[iN] || 'CSiBridge') + ' ' + (r[iV] || ''); }; }
       if (t.table === 'Element Forces - Frames') { if (!need(t, ['Frame', 'OutputCase', 'P'])) return null; const iF = col(f, 'Frame'), iC = col(f, 'OutputCase'), iP = col(f, 'P'), iS = col(f, 'Station'), k = fac(t, 'F', 'P', 'kip, kN, lb or N'); if (k == null) return null;
-        return r => { row++; const key = String(r[iF]); if (!fr.has(key)) return; const v = cell(t, row, 'P', r[iP]); if (!Number.isFinite(v)) return; S.cases.add(r[iC]);
-          if (iS >= 0) { const sk = key + '|' + r[iC], at = String(r[iS]); if (!st0.has(sk)) st0.set(sk, at); else if (st0.get(sk) !== at) return; } // first station only
-          else if (S.frames.has(key) && r[iC] in S.frames.get(key)) return; // no station column: rows repeat by station, first kept
-          put(S.frames, key, r[iC], v * k, 'frames'); }; }
+        return r => { row++; const key = String(r[iF]); if (!fr.has(key)) return; const c = idv(t, row, 'OutputCase', r[iC]); if (c == null) return; const v = cell(t, row, 'P', r[iP]); if (!Number.isFinite(v)) return; S.cases.add(c);
+          if (iS >= 0) { const sk = key + '|' + c, at = String(r[iS]); if (!st0.has(sk)) st0.set(sk, at); else if (st0.get(sk) !== at) return; } // first station only
+          else if (S.frames.has(key) && c in S.frames.get(key)) return; // no station column: rows repeat by station, first kept
+          put(S.frames, key, c, v * k, 'frames'); }; }
       if (t.table === 'Joint Reactions') { if (!need(t, ['Joint', 'OutputCase', 'F3'])) return null; const iJ = col(f, 'Joint'), iC = col(f, 'OutputCase'), i3 = col(f, 'F3'), k = fac(t, 'F', 'F3', 'kip, kN, lb or N'); if (k == null) return null;
-        return r => { row++; const v = cell(t, row, 'F3', r[i3]); if (!Number.isFinite(v)) return; S.cases.add(r[iC]); put(S.reac, String(r[iJ]), r[iC], v * k, 'reac'); }; }
+        return r => { row++; const j = idv(t, row, 'Joint', r[iJ]), c = idv(t, row, 'OutputCase', r[iC]); if (j == null || c == null) return; const v = cell(t, row, 'F3', r[i3]); if (!Number.isFinite(v)) return; S.cases.add(c); put(S.reac, j, c, v * k, 'reac'); }; }
       if (t.table === 'Joint Displacements') { if (!need(t, ['Joint', 'OutputCase', 'U3'])) return null; const iJ = col(f, 'Joint'), iC = col(f, 'OutputCase'), i3 = col(f, 'U3'), k = fac(t, 'L', 'U3', 'ft, in., m, cm or mm'); if (k == null) return null;
-        return r => { row++; const key = String(r[iJ]); if (!dj.has(key)) return; const v = cell(t, row, 'U3', r[i3]); if (!Number.isFinite(v)) return; S.cases.add(r[iC]); put(S.disp, key, r[iC], v * k, 'disp'); }; }
+        return r => { row++; const key = String(r[iJ]); if (!dj.has(key)) return; const c = idv(t, row, 'OutputCase', r[iC]); if (c == null) return; const v = cell(t, row, 'U3', r[i3]); if (!Number.isFinite(v)) return; S.cases.add(c); put(S.disp, key, c, v * k, 'disp'); }; }
       if (t.table === 'Element Forces - Area Shells') { if (!need(t, ['Area', 'Joint', 'OutputCase', 'F11', 'F22', 'F12'])) return null;
         const iA = col(f, 'Area'), iJ = col(f, 'Joint'), iC = col(f, 'OutputCase'), ix = ['F11', 'F22', 'F12'].map(n => col(f, n)), ks = ['F11', 'F22', 'F12'].map(n => fac(t, 'FL', n, 'kip/ft, kip/in., kN/m or lb/ft')); if (ks.some(k => k == null)) return null;
-        return r => { row++; const key = String(r[iA]); if (!areas.has(key)) return; const v = ix.map((i, j) => cell(t, row, ['F11', 'F22', 'F12'][j], r[i])); if (!v.every(Number.isFinite)) return; S.cases.add(r[iC]); put(S.shells, key + '|' + r[iJ], r[iC], v.map((x, j) => x * ks[j]), 'shells'); }; }
+        return r => { row++; const key = String(r[iA]); if (!areas.has(key)) return; const j0 = idv(t, row, 'Joint', r[iJ]), c = idv(t, row, 'OutputCase', r[iC]); if (j0 == null || c == null) return; const v = ix.map((i, j) => cell(t, row, ['F11', 'F22', 'F12'][j], r[i])); if (!v.every(Number.isFinite)) return; S.cases.add(c); put(S.shells, key + '|' + j0, c, v.map((x, j) => x * ks[j]), 'shells'); }; }
       return null;
     }, onProgress);
-    if (errs.length || bad.length) throw new Error([...errs, ...(bad.length ? ['cells that are not numbers: ' + bad.slice(0, 3).join('; ') + (bad.length > 3 ? ' and more' : '')] : [])].join('. '));
+    if (errs.length || bad.length) throw new Error([...errs, ...(bad.length ? ['cells that could not be read: ' + bad.slice(0, 3).join('; ') + (bad.length > 3 ? ' and more' : '')] : [])].join('. '));
     dups.forEach(c => { if (D.conflicts.length < 200) D.conflicts.push(c); D.conflictCases.add(c.case); });
     // merge: values already read from another workbook stay; a different value is a conflict
     const same = (a, b) => (Array.isArray(a) ? a.every((x, i) => same(x, b[i])) : Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(a), Math.abs(b)));
@@ -1509,7 +1532,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
   // made inert with an apostrophe so a spreadsheet does not run it as a formula
   const csvCell = v => { if (v == null || (typeof v === 'number' && !isFinite(v))) return ''; if (typeof v === 'number') return String(v);
     const t = String(v); if (/^-?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(t)) return t;
-    const u = /^[=+\-@\t\r]/.test(t) ? "'" + t : t; return /[",\r\n]/.test(u) || /^\s|\s$/.test(u) ? '"' + u.replace(/"/g, '""') + '"' : u; };
+    const u = /^\s*[=+\-@]|^[\t\r]/.test(t) ? "'" + t : t; return /[",\r\n]/.test(u) || /^\s|\s$/.test(u) ? '"' + u.replace(/"/g, '""') + '"' : u; };
   $('#btnCsv').addEventListener('click', () => {
     if (!R) return; const L = ['kind,case,item,girders_or_point,csibridge,grid'];
     Object.values(R.byCase).filter(c => c.have).forEach(c => {
