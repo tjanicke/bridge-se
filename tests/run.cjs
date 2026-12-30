@@ -198,7 +198,7 @@ guard('Concrete Line Girder', () => {
   // Iowa bulb tees in several spans: every span is its own simple-span beam, CL bearing to CL bearing, with its own standard beam
   { const D = load('concrete-line-girder').PPCDATA;
     const one = (name, L, o) => { const sb = D.iowa[name]; const m = Object.assign({}, clgEngineModel(fixture('clg-ia100.json')), { shape: 'BTB', S: 8, nBeams: 6, roadway: 43.834, skew: 0, spans: [L], beam: { fc: sb.fc, fci: sb.fci }, pattern: { name, table: 'Iowa' }, pierBrg: 1,
-      neg: { AsTop: 2.5, AsTopCut: 8, AsBot: 2.2, AsBotCut: 8.7, bar: 1, s: 5.4, cutoff: null } }, o || {}); delete m.stirrups; return m; };
+      neg: { topStd: { n: 9, size: 5 }, botStd: { n: 7, size: 5 }, topAdd: { n: 8, size: 8 }, botAdd: { n: 10, size: 8 }, cutoff: null } }, o || {}); delete m.stirrups; return m; };
     const beams = ['BTB80', 'BTB100', 'BTB65'], L = [80, 100, 65], line = o => one('BTB100', 100, Object.assign({ spans: [81, 102, 66], continuous: true, spanBeams: beams }, o));
     const r = P.run(line()), by = r.bySpan;
     is('Iowa three spans: a result for each span', by.map(q => q.beamName + ' ' + q.spans[0]).join(', '), 'BTB80 80, BTB100 100, BTB65 65');
@@ -227,6 +227,20 @@ guard('Concrete Line Girder', () => {
     const r = P.run(m), q = r.pois.find(p => p.tags.includes('deck bar cut-off'));
     near('deck bar cut-off: a point just past it, ft from the pier', Math.abs(q.x - m.spans[0]), 20.02, 1e-6, 'geometry');
     near('deck bar cut-off: only the full-length bars there, in.²', q.As.As, m.neg.AsTop + m.neg.AsBot, 1e-9, 'input'); }
+  // deck steel over the piers as bars: number and size per beam spacing, standard and additional, top and bottom
+  { const m = clgEngineModel(fixture('clg-dg34.json')), old = P.run(m), eq = P.negToBars(m.neg), r = P.run(Object.assign({}, m, { neg: eq }));
+    is('deck bars: the design-guide areas read as bars', ['topStd', 'botStd', 'topAdd', 'botAdd'].map(k => eq[k].n + '-#' + eq[k].size).join(', '), '7-#8, 7-#8, 7-#8, 6-#8');
+    near('deck bars: the same results as the areas, largest check difference', Math.max(...r.checks.map((c, i) => Math.abs(c.ratio - old.checks[i].ratio))), 0, 1e-9, 'same bars');
+    const neg = { topStd: { n: 9, size: 5 }, botStd: { n: 7, size: 5 }, topAdd: { n: 8, size: 8 }, botAdd: { n: 10, size: 8 }, cutoff: 20 }, q = P.run(Object.assign({}, m, { neg }));
+    const h = q.shapeData.h, t = m.deck.t, yt = D => h + t - 2.25 - 0.625 - D / 2, yb = D => h + 1 + 0.625 + D / 2, at = q.pois.find(p => Math.abs(p.x - m.spans[0]) < 1e-6).As, past = q.pois.find(p => p.tags.includes('deck bar cut-off')).As;
+    near('deck bars: top area at the pier, 9-#5 + 8-#8, in.²', at.At, 9 * 0.31 + 8 * 0.79, 1e-9, 'bar areas');
+    near('deck bars: bottom area at the pier, 7-#5 + 10-#8, in.²', at.Ab, 7 * 0.31 + 10 * 0.79, 1e-9, 'bar areas');
+    near('deck bars: d_s with each group at its own depth, in.', at.ds, (2.79 * yt(0.625) + 6.32 * yt(1) + 2.17 * yb(0.625) + 7.9 * yb(1)) / 19.18, 1e-9, 'hand centroid');
+    near('deck bars: past the cut-off only the standard bars, in.²', past.As, 2.79 + 2.17, 1e-9, 'bar areas');
+    near('deck bars: top bar spacing left blank = S / top bars at the pier, in.', q.pierChecks[0].sProv, m.S * 12 / 17, 1e-9, 'geometry');
+    is('deck bars: areas of mixed sizes read as bars', (e => ['topStd', 'botStd', 'topAdd', 'botAdd'].map(k => e[k].n + '-#' + e[k].size).join(', '))(P.negToBars({ AsTop: 2.79, AsBot: 2.17, AsTopCut: 6.32, AsBotCut: 7.9, bar: 1 })), '9-#5, 7-#5, 8-#8, 10-#8');
+    let msg = ''; try { P.run(Object.assign({}, m, { neg: Object.assign({}, neg, { topAdd: { n: 8, size: 14 } }) })); } catch (e) { msg = e.message; }
+    is('deck bars: a size outside #3 to #11 is refused', msg, 'Top additional longitudinal deck bars: the size must be #3 to #11.'); }
 });
 
 // ---------- Concrete Slab Bridge ----------

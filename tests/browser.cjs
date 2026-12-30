@@ -131,6 +131,11 @@ const tmp = (name, text) => { const f = path.join(os.tmpdir(), 'bse-' + process.
     await page.click('[data-span="2"]');
     is('Concrete Line Girder: the span picked is the one shown', await page.evaluate(() => [...document.querySelectorAll('#c-verdict h2')].map(e => e.textContent).join(' / ')), 'Beams by span / Design checks, span 2 (BTB100)');
     is('Concrete Line Girder: an Iowa beam has a Release tab, not Lifting', await page.evaluate(() => [...document.querySelectorAll('[data-table]')].map(e => e.textContent).join()), 'Moments and stresses,Shear,Release,Deck steel over piers');
+    is('Concrete Line Girder: deck steel is four rows of bars, number and size', await page.evaluate(() => document.querySelectorAll('#negbars input').length + ' ' + document.querySelectorAll('#negbars select').length), '4 4');
+    await set('neg.topStd.n', '9'); await set('neg.topStd.size', '5');
+    is('Concrete Line Girder: and the area beside a row follows it', await page.evaluate(() => document.querySelector('[data-negas="topStd"]').textContent), '2.79');
+    is('Concrete Line Girder: an Iowa section names Iowa DOT as the specification', /Iowa DOT/.test(await page.evaluate(() => document.querySelector('[data-k="code"]').selectedOptions[0].textContent)), true);
+    await page.waitForTimeout(1500);
     { const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 60000 }), page.click('[data-mode="summary"]')]);
       const pdf = fs.readFileSync(await dl.path(), 'latin1'); is('Concrete Line Girder: the report is a PDF and nothing failed on the way', pdf.startsWith('%PDF') && !errors.splice(0).length, true); }
     await set('shape', 'IL63-2438'); await page.waitForFunction(() => !document.querySelector('#byspan'), null, { timeout: 30000 });
