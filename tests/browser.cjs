@@ -122,6 +122,19 @@ const tmp = (name, text) => { const f = path.join(os.tmpdir(), 'bse-' + process.
     const zn = await page.evaluate(() => [...document.querySelectorAll('select[data-z]')].map(e => e.getAttribute('aria-label')));
     is('Slab: bottom and top zone inputs are named for their face', zn.some(n => /^Bottom longitudinal, row 1/.test(n)) && zn.some(n => /^Top longitudinal, row 1/.test(n)), true);
     is('Slab: and no two zone inputs share a name', new Set(zn).size, zn.length);
+
+    // Concrete Line Girder: an Iowa section on several spans takes a standard beam in each span, and the results and report follow
+    await go('concrete-line-girder');
+    const set = async (k, v) => { await page.evaluate(([k, v]) => { const e = document.querySelector('[data-k="' + k + '"]'); e.value = v; ['input', 'change'].forEach(n => e.dispatchEvent(new Event(n, { bubbles: true }))); }, [k, v]); };
+    await set('spans', '81, 102, 66'); await set('shape', 'BTB'); await page.waitForSelector('#byspan', { timeout: 30000 });
+    is('Concrete Line Girder: the standard beam for each Iowa span', await page.evaluate(() => [...document.querySelectorAll('[data-sb]')].map(e => e.value).join()), 'BTB80,BTB100,BTB65');
+    await page.click('[data-span="2"]');
+    is('Concrete Line Girder: the span picked is the one shown', await page.evaluate(() => [...document.querySelectorAll('#c-verdict h2')].map(e => e.textContent).join(' / ')), 'Beams by span / Design checks, span 2 (BTB100)');
+    is('Concrete Line Girder: an Iowa beam has a Release tab, not Lifting', await page.evaluate(() => [...document.querySelectorAll('[data-table]')].map(e => e.textContent).join()), 'Moments and stresses,Shear,Release,Deck steel over piers');
+    { const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 60000 }), page.click('[data-mode="summary"]')]);
+      const pdf = fs.readFileSync(await dl.path(), 'latin1'); is('Concrete Line Girder: the report is a PDF and nothing failed on the way', pdf.startsWith('%PDF') && !errors.splice(0).length, true); }
+    await set('shape', 'IL63-2438'); await page.waitForFunction(() => !document.querySelector('#byspan'), null, { timeout: 30000 });
+    is('Concrete Line Girder: back on an Illinois section the lifting check and pier inputs return', await page.evaluate(() => [...document.querySelectorAll('[data-table]')].map(e => e.textContent).includes('Lifting') && document.querySelector('[data-k="neg.cutoff"]').value !== '' && !document.querySelector('[data-sb]')), true);
   } finally { await browser.close(); }
   console.log('\n' + pass + ' passed, ' + fail + ' failed');
   process.exitCode = fail ? 1 : 0;

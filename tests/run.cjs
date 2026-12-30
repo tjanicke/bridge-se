@@ -195,6 +195,38 @@ guard('Concrete Line Girder', () => {
     near('below minimum stirrups: β = 4.8/(1 + 750εs) · 51/(39 + sxe)', q.beta, 4.8 / (1 + 750 * q.es) * 51 / (39 + q.sxe), 1e-9, '5.7.3.4.2-2');
     near('below minimum stirrups: sxe = dv (ag 0.75 in.), 12 to 80 in.', q.sxe, Math.min(Math.max(q.dv, 12), 80), 1e-9, '5.7.3.4.2-5');
     is('below minimum stirrups: shear rating below 1.0', r.rating.summary.find(s => /hear/.test(s.lim)).inv.inv < 1, true); }
+  // Iowa bulb tees in several spans: every span is its own simple-span beam, CL bearing to CL bearing, with its own standard beam
+  { const D = load('concrete-line-girder').PPCDATA;
+    const one = (name, L, o) => { const sb = D.iowa[name]; const m = Object.assign({}, clgEngineModel(fixture('clg-ia100.json')), { shape: 'BTB', S: 8, nBeams: 6, roadway: 43.834, skew: 0, spans: [L], beam: { fc: sb.fc, fci: sb.fci }, pattern: { name, table: 'Iowa' }, pierBrg: 1,
+      neg: { AsTop: 2.5, AsTopCut: 8, AsBot: 2.2, AsBotCut: 8.7, bar: 1, s: 5.4, cutoff: null } }, o || {}); delete m.stirrups; return m; };
+    const beams = ['BTB80', 'BTB100', 'BTB65'], L = [80, 100, 65], line = o => one('BTB100', 100, Object.assign({ spans: [81, 102, 66], continuous: true, spanBeams: beams }, o));
+    const r = P.run(line()), by = r.bySpan;
+    is('Iowa three spans: a result for each span', by.map(q => q.beamName + ' ' + q.spans[0]).join(', '), 'BTB80 80, BTB100 100, BTB65 65');
+    near('Iowa interior span: beam length, bearing span + 2 × 8 in.', by[1].beams[0].Lb, 100 + 2 * 0.6667, 1e-6, 'standard sheet detail');
+    const d = by.map((q, i) => { const s = P.run(one(beams[i], L[i])); return Math.max(...s.checks.filter(c => c.id !== 'defl').map(c => Math.abs(c.ratio - q.checks.find(x => x.id === c.id).ratio))); });
+    near('Iowa three spans: largest difference from three separate single-span runs', Math.max(...d), 0, 1e-9, 'BDM 5.4.1.4.1.1: simple spans');
+    is('Iowa three spans: the result returned is the span with the highest ratio', r.spanNo, by.reduce((a, q) => (q.worst.ratio > a.worst.ratio + 1e-9 ? q : a)).spanNo);
+    is('Iowa: the release check is not called lifting', r.checks.find(c => c.id === 'release').label, 'Release stresses');
+    is('Illinois: the release check is still at the lifting points', P.run(clgEngineModel(fixture('clg-il63.json'))).checks.find(c => c.id === 'release').label, 'Release / lifting stresses');
+    { const q = by[1].release[by[1].release.length - 1], t = q.tr;
+      near('Iowa release table: the force and eccentricity shown give the bottom stress shown', q.F / t.A + q.F * q.e / t.Sb - q.M * 12 / t.Sb, q.fb, 1e-9, 'P/A + Pe/S − M/S on the transformed section'); }
+    const N = by[1].negPois, at = N.find(q => q.MDW < 0 && Math.abs(q.xBridge - 81) > 1);
+    near('Iowa deck steel: Mu beside the pier from DC2, DW and live load only', at.MuN, 1.25 * at.MDC2 + 1.5 * at.MDW + 1.75 * at.MLLn, 1e-6, 'BDM 5.4.1.4.1.7');
+    near('Iowa deck steel, cut-off blank: the added bars end at the eighth point, first point past them, ft from the pier', N.find(q => q.past).xBridge - 81, 102 / 8 + 0.02, 1e-6, 'BDM 5.4.1.4.1.7 (4)');
+    is('Iowa deck steel, cut-off blank: an excess past the eighth points is reported', r.warn.some(w => /^Deck steel past the eighth points/.test(w)) && !!by[2].negPast, true);
+    { const q = P.run(line({ neg: Object.assign({}, line().neg, { cutoff: 8 }) }));
+      is('Iowa deck steel, cut-off entered: checked on both sides of it', q.bySpan[2].checks.find(c => c.id === 'negflex').ratio > 1 && !q.warn.some(w => /^Deck steel past/.test(w)), true); }
+    is('Iowa: no beam-length or cross-section warning for the matching beams', r.warn.filter(w => /is detailed for a|does not close/.test(w)).length, 0);
+    { const q = P.run(line({ spanBeams: null, nBeams: 5 }));
+      is('Iowa: the longest beam in the shorter spans is pointed out', q.warn.filter(w => /BTB100 is detailed for a 100 ft span/.test(w)).map(w => w.slice(0, 6)).join(), 'Span 1,Span 3');
+      is('Iowa: a cross section that does not close is pointed out', q.warn.some(w => /^The cross section does not close/.test(w)), true); }
+    let msg = ''; try { P.run(line({ spanBeams: ['BTC80', '', ''] })); } catch (e) { msg = e.message; }
+    is('Iowa: a beam of another section is refused', msg, 'Span 1: standard beam BTC80 is not a BTB beam.'); }
+  // deck bars cut off short of the inflection point: a point just past the cut-off, where the full-length bars are alone
+  { const m = clgEngineModel(fixture('clg-dg34.json')); m.neg = Object.assign({}, m.neg, { cutoff: 20 });
+    const r = P.run(m), q = r.pois.find(p => p.tags.includes('deck bar cut-off'));
+    near('deck bar cut-off: a point just past it, ft from the pier', Math.abs(q.x - m.spans[0]), 20.02, 1e-6, 'geometry');
+    near('deck bar cut-off: only the full-length bars there, in.²', q.As.As, m.neg.AsTop + m.neg.AsBot, 1e-9, 'input'); }
 });
 
 // ---------- Concrete Slab Bridge ----------

@@ -210,6 +210,7 @@ input,select,textarea{--line:var(--field-line);--line-2:var(--field-line)}
         <label>Girder<input data-rep="girder" autocomplete="off" placeholder="e.g. Beam 3, interior"></label>
         <label>Designed by (initials)<input data-rep="designedBy" autocomplete="off" maxlength="12"></label>
         <label>Date<input data-rep="date" type="date"></label>
+        <label id="repSpanL" hidden>Spans in the report<select id="repSpan"><option value="all">All spans</option><option value="one">Only the span shown</option></select></label>
       </div>
       <div class="repb">
         <button type="button" data-mode="summary" class="primary"><b>Executive summary</b><small>Description, cross section, governing ratios and ratings, worksheets of the controlling checks · about 4–5 sheets</small></button>
@@ -1108,6 +1109,8 @@ input,select,textarea{--line:var(--field-line);--line-2:var(--field-line)}
     const ldB = kap * (fl0.fps - 2 / 3 * fpe) * d, ldDb = 2.0 * (fl0.fps - 2 / 3 * fpe) * d;
     if (dbInfo && Math.abs(dbInfo.ldDb - ldDb) > 1) { dbInfo.ldDb = ldDb; strands = firstStrands(); }
 
+    // length of the cut-off deck bars from the CL pier into span i; Iowa: blank = the eighth point of the span (BDM 5.4.1.4.1.7)
+    const cutLen = i => { const v = (m.neg || {}).cutoff; return v != null && v !== '' ? +v || 0 : shp.fam === 'IA' ? spans[Math.min(Math.max(i, 0), spans.length - 1)] / 8 : 0; };
     // ----- points of interest -----
     const pois = [];
     const addPoi = (s, tag) => { s = clamp(s, 0, Ltot); const q = pois.find(p => Math.abs(p.x - s) < 0.01); if (q) { if (tag && !q.tags.includes(tag)) q.tags.push(tag); return q; } const p = { x: s, tags: tag ? [tag] : [] }; pois.push(p); return p; };
@@ -1118,6 +1121,9 @@ input,select,textarea{--line:var(--field-line);--line-2:var(--field-line)}
       strands.forEach(g => { if (g.Ldb > 0) { zs.push([g.Ldb, 'debond end']); zs.push([g.Ldb + lt / 12, 'debond + transfer']); } });
       zs.forEach(([z, tag]) => { [z, Lb - z].forEach(zz => { const x = z2x(zz); if (x > supX[b.i] + 1e-6 && x < supX[b.i + 1] - 1e-6) addPoi(x, tag); }); });
     });
+    // where the cut-off deck bars end the full-length bars carry the negative moment alone: a point just past each cut-off
+    if (cont && ((+(m.neg || {}).AsTopCut || 0) + (+(m.neg || {}).AsBotCut || 0)) > 0) for (let k = 1; k < supX.length - 1; k++) [[-1, k - 1], [1, k]].forEach(([d, i]) => {
+      const a = cutLen(i); if (a > 0 && a < spans[i] / 2) addPoi(supX[k] + d * (a + 0.02), 'deck bar cut-off'); });
     pois.sort((a, b) => a.x - b.x);
     const IMp = 0.33, IMf = 0.15;
     const hc = comp ? h + dk.gap + dk.t : h;
@@ -1272,7 +1278,7 @@ input,select,textarea{--line:var(--field-line);--line-2:var(--field-line)}
       let onBeam = !p.isPier && z >= -1e-9 && z <= b.Lb + 1e-9;
       if (p.isPier) { const bL = beams[spanOf(p.x - 1e-3)]; p.z = null; p.beam = null; } else { p.z = onBeam ? z : null; p.beam = b; }
       const d1 = p.isPier ? { M: 0, V: 0, Ma: 0 } : DC1at(p.x);
-      p.MDC1 = d1.M; p.VDC1 = d1.V; p.MDC1a = d1.Ma;
+      p.MDC1 = iowa && cont ? 0 : d1.M; p.VDC1 = d1.V; p.MDC1a = d1.Ma; // Iowa deck steel: only loads applied after the deck cures (BDM 5.4.1.4.1.7)
       p.MDC2 = dl.DC2.M(p.x); p.MDW = dl.DW.M(p.x);
       const side = p.x >= Ltot - 1e-6 ? 'l' : 'r';
       p.VDC2 = dl.DC2.V(p.x, side); p.VDW = dl.DW.V(p.x, side);
@@ -1332,7 +1338,7 @@ input,select,textarea{--line:var(--field-line);--line-2:var(--field-line)}
         let trR = null;
         if (iowa) { const tI = trSec(z, Lb, EPx / Eci, b), pi = prestress(z, Lb, fpbt, b), q = psOn(pi.F, pi.e, tI); ft = q.t + M / tI.St; fb = q.b - M / tI.Sb;
           trR = { n: EPx / Eci, A: tI.A, yb: tI.yb, I: tI.I, St: tI.St, Sb: tI.Sb, Fi: pi.F, et: tI.yb - (yb - pi.e) }; }
-        release.push(Object.assign({ z, Lb, F: ps.F, e: ps.e, M: M / 12, ft, fb, ratioC: Math.max(ft, fb) / fciC, ratioT: Math.max(-ft, -fb, 0) / fciT }, trR ? { tr: trR } : {}));
+        release.push(Object.assign({ z, Lb, F: trR ? trR.Fi : ps.F, e: trR ? trR.et : ps.e, M: M / 12, ft, fb, ratioC: Math.max(ft, fb) / fciC, ratioT: Math.max(-ft, -fb, 0) / fciT }, trR ? { tr: trR } : {}));
       });
       release.how = how; release.Lc = Lc;
     });
@@ -1347,7 +1353,7 @@ input,select,textarea{--line:var(--field-line);--line-2:var(--field-line)}
     const AsAt = x => {
       if (!cont) return { As: 0, ds: 0 };
       const k = supX.reduce((bi, s, kk) => (Math.abs(s - x) < Math.abs(supX[bi] - x) ? kk : bi), 0);
-      const far = (k === 0 || k === supX.length - 1) || Math.abs(x - supX[k]) > (+neg.cutoff || 0);
+      const far = (k === 0 || k === supX.length - 1) || Math.abs(x - supX[k]) > cutLen(x < supX[k] ? k - 1 : k);
       const At = (+neg.AsTop || 0) + (far ? 0 : +neg.AsTopCut || 0), Ab = (+neg.AsBot || 0) + (far ? 0 : +neg.AsBotCut || 0);
       const As = At + Ab;
       return { As, At, Ab, ds: As > 0 ? (At * yTop + Ab * yBot) / As : 0 };
@@ -1765,7 +1771,7 @@ input,select,textarea{--line:var(--field-line);--line-2:var(--field-line)}
       const Lnc = b.Lnc * 12;
       const wS = comp ? loads.slab : loads.overlay; // DG 3.4: slab only (fillet varies)
       const Ds = 5 * wS / 12 * Lnc ** 4 / (384 * Eb * I);
-      const cEntry = { span: b.i + 1, Lb: b.Lb, Lnc: b.Lnc, Ft, eC: psC.e, eE: psE.e, Dcp, Dcb, Ds, erect: Dcp - Dcb, final: Dcp - Dcb - Ds };
+      const cEntry = { span: (m._span ? m._span.k : b.i) + 1, Lb: b.Lb, Lnc: b.Lnc, Ft, eC: psC.e, eE: psE.e, Dcp, Dcb, Ds, erect: Dcp - Dcb, final: Dcp - Dcb - Ds };
       if (iowa) {
         // BDM 5.4.1.4.1.9 / Fig. 5.4.1.4.1.9: instantaneous camber at release (beam on its ends, transformed section, Eci, initial
         // prestress), × 0.85 (f′ci ≤ 6 ksi) or 0.95 → initial camber; × 1.85 (initial ≤ 1.5 in.) or 1.60 → final camber.
@@ -1783,7 +1789,7 @@ input,select,textarea{--line:var(--field-line);--line-2:var(--field-line)}
         const Ld = b.Lnc * 12, wd = (loads.slab + loads.fillet) / 12, EIi = Eci * I;
         let Di = 5 * wd * Ld ** 4 / (384 * EIi);
         if (loads.diaP > 0) iaDiaphragms(b.Lnc).forEach(a0 => { const a = Math.min(a0, b.Lnc - a0) * 12; Di += loads.diaP * a * (3 * Ld * Ld - 4 * a * a) / (48 * EIi); });
-        const nSp = spans.length, endSp = b.i === 0 || b.i === nSp - 1, lm = !(m._iaCont || cont) || nSp < 2 ? 1 : endSp ? 0.75 : 0.5, Dp = Di / 4;
+        const nSp = m._span ? m._span.n : spans.length, iSp = m._span ? m._span.k : b.i, endSp = iSp === 0 || iSp === nSp - 1, lm = !(m._iaCont || cont) || nSp < 2 ? 1 : endSp ? 0.75 : 0.5, Dp = Di / 4;
         Object.assign(cEntry, { ia: true, inst, dP, dW, k1, init, k2, fin, Di, Dp, lm, net: fin - Di - lm * Dp, Dcp: dP, Dcb: dW, Ds: Di, erect: fin, final: fin - Di - lm * Dp });
         const sb = DATA.iowa[patIn.name]; if (sb && Math.abs(sb.span - b.Lnc) < 0.05 && Math.abs(sb.Lb - b.Lb) < 0.05) cEntry.sheet = { camRel: sb.camRel, camLoss: sb.camLoss, dI: sb.dI, dP: sb.dP, name: patIn.name };
       }
@@ -1962,7 +1968,15 @@ input,select,textarea{--line:var(--field-line);--line-2:var(--field-line)}
       if (comp && S > 9.25 + 1e-9) warn.push('Beam spacing exceeds the 9.25 ft maximum for the BTB–BTE beams (BDM Table 5.4.1.1.1).');
       if (comp && ext_g && IA.leverM > 1 && DATA.iowa[patIn.name] && /lever/.test(dfFor(spans[0]).gov)) warn.push('The exterior beam\'s live load factor is the one-lane lever rule with m = 1.2 (AASHTO 3.6.1.1.2). BDM 5.4.1.2.1 says each standard beam satisfies the exterior beam requirements; this program reproduces that only with m = 1.0 on the lever rule (Iowa option), so the Service III check here may exceed where the standard design does not.');
       { const sbW = DATA.iowa[patIn.name]; if (comp && sbW && sbW.S < 9.25 && S > sbW.S + 1e-3) warn.push('Standard beam ' + patIn.name + ' is detailed for beam spacing up to ' + ftIn(sbW.S) + '; ' + ftIn(S) + ' exceeds it.'); }
-      if (comp && (m._iaCont || cont)) { const dTot = (h + dk.gap + dk.t) / 12; spans.forEach((L, i) => { if (dTot < 0.04 * L - 1e-9) warn.push('Span ' + (i + 1) + ': beam, haunch and structural deck depth ' + dTot.toFixed(2) + ' ft is less than 0.04L = ' + (0.04 * L).toFixed(2) + ' ft (BDM 5.4.1.4.1.9); shallow beams need the supervising Unit Leader\'s approval.'); }); }
+      if (iaSheet) beams.forEach(b => { const dL = b.Lnc - iaSheet.span; if (Math.abs(dL) <= 0.5) return; // the sheet's strands are for its own span
+        const fit = (DATA.patterns[m.shape] || []).find(p => DATA.iowa[p.name] && DATA.iowa[p.name].span >= b.Lnc - 0.5);
+        warn.push('Standard beam ' + patIn.name + ' is detailed for a ' + iaSheet.span + ' ft span, CL bearing to CL bearing; this beam spans ' + r2(b.Lnc) + ' ft. ' + (dL < 0 ? 'Its strands are more than the shorter beam needs, and its lower self-weight moment leaves the release stresses higher than on the sheet.' : 'The span is longer than the beam was designed for.') + (fit && fit.name !== patIn.name ? ' The standard beam for this span is ' + fit.name + '.' : '')); });
+      if (comp && +m.overhang > 0 && +m.roadway > 0 && m.parapetWidth != null) { const wB = (Nb - 1) * S + 2 * m.overhang, wD = +m.roadway + 2 * m.parapetWidth; // beams against deck width
+        if (Math.abs(wB - wD) > 0.1) warn.push('The cross section does not close: ' + Nb + ' beams at ' + r2(S) + ' ft with ' + r2(+m.overhang) + ' ft overhangs make a ' + r2(wB) + ' ft deck, but the roadway and two parapets make ' + r2(wD) + ' ft. Check the number of beams, the spacing, the overhang and the roadway; the number of beams sets the shares of the rails and wearing surface.'); }
+      if (comp && (m._iaCont || cont)) { const dTot = (h + dk.gap + dk.t) / 12; spans.forEach((L, i) => { if (dTot >= 0.04 * L - 1e-9) return;
+        // the longest standard beams are accepted on their own spans and spacing; other shallow conditions need approval
+        const own = iaSheet && L <= iaSheet.span + 0.5 && S <= iaSheet.S + 1e-3, t = 'Span ' + ((m._span ? m._span.k : i) + 1) + ': beam, haunch and structural deck depth ' + dTot.toFixed(2) + ' ft is less than 0.04L = ' + (0.04 * L).toFixed(2) + ' ft (BDM 5.4.1.4.1.9); ';
+        if (own) notes.push(t + 'the article accepts the longest standard beams for the loads and spacing they were designed for.'); else warn.push(t + 'shallow beams need the supervising Unit Leader\'s approval.'); }); }
     }
     const add = (id, label, w, where, detail) => { if (w) checks.push({ id, label, ratio: w.v, where: where(w.q), detail: detail ? detail(w.q) : '', src: w.q }); };
     const beamPois = pois.filter(p => p.z != null);
@@ -1989,7 +2003,7 @@ input,select,textarea{--line:var(--field-line);--line-2:var(--field-line)}
       }
       if (m.checkDeflection) add('defl', 'Live-load deflection (L/800)', worst(deflection, q => q.ratio), q => 'span ' + q.span);
     } else {
-      add('release', 'Release / lifting stresses', worst(release, r => Math.max(r.ratioC, r.ratioT)), r => r.z.toFixed(2) + ' ft from beam end', r => 'top ' + r.ft.toFixed(3) + ', bottom ' + r.fb.toFixed(3) + ' ksi');
+      add('release', iowa && !(release.Lc > 0) ? 'Release stresses' : 'Release / lifting stresses', worst(release, r => Math.max(r.ratioC, r.ratioT)), r => r.z.toFixed(2) + ' ft from beam end', r => 'top ' + r.ft.toFixed(3) + ', bottom ' + r.fb.toFixed(3) + ' ksi');
       add('svc1', 'Service I compression', worst(beamPois, p => Math.max(p.ftA / (0.6 * fc), p.ftB / (0.45 * fc), comp ? p.fslab / (0.6 * dk.fc) : 0)), p => 'x = ' + p.x.toFixed(2) + ' ft', p => 'top of beam ' + p.ftA.toFixed(3) + ' ksi (all loads), ' + p.ftB.toFixed(3) + ' ksi (permanent)');
       add('svc3', 'Service III tension', worst(beamPois, p => -p.fb3 / fcT3), p => 'x = ' + p.x.toFixed(2) + ' ft', p => 'bottom ' + p.fb3.toFixed(3) + ' ksi; limit −' + fcT3.toFixed(3) + ' ksi');
       if (fatOn) add('fatigue', 'Fatigue I concrete compression', worst(beamPois, p => p.ftFat / (0.4 * fc)), p => 'x = ' + p.x.toFixed(2) + ' ft', p => p.ftFat.toFixed(3) + ' ksi' + (p.fatCracked ? ' (section cracked under Fatigue I; uncracked properties used)' : ''));
@@ -2058,17 +2072,31 @@ input,select,textarea{--line:var(--field-line);--line-2:var(--field-line)}
     rating.inventory = rating.summary.reduce((a, r) => (!a || r.inv.inv < a.inv ? { inv: r.inv.inv, lim: r.lim, x: r.inv.x } : a), null);
     rating.operating = rating.summary.filter(r => r.op).reduce((a, r) => (!a || r.op.op < a.op ? { op: r.op.op, lim: r.lim, x: r.op.x } : a), null);
   }
+  // span k of an Iowa bulb-tee girder line as its own beam: a simple span CL bearing to CL bearing (BDM 5.4.1.1.4), with its own standard
+  // beam (strands, strengths and stirrups from the sheet) where m.spanBeams names one, otherwise the beam entered
+  function iowaSpanModel(m, k) {
+    const spans = m.spans.map(Number), n = spans.length, cont = m.continuous !== false, pb = cont ? (m.pierBrg != null ? +m.pierBrg : 1.125) : 0;
+    const offL = k > 0 ? pb : 0, offR = k < n - 1 ? pb : 0, L = spans[k] - offL - offR;
+    if (!(L > 0)) throw new Error('the bearing offsets at the piers leave no span.');
+    const o = Object.assign({}, m, { spans: [+L.toFixed(6)], continuous: false }); delete o.spanBeams;
+    const nm = Array.isArray(m.spanBeams) ? m.spanBeams[k] : null;
+    if (nm) {
+      const sb = DATA.iowa[nm];
+      if (!sb || !(DATA.patterns[m.shape] || []).some(p => p.name === nm)) throw new Error('standard beam ' + nm + ' is not a ' + m.shape + ' beam.');
+      Object.assign(o, { pattern: { name: nm, table: 'Iowa' }, beam: Object.assign({}, m.beam, { fc: sb.fc, fci: sb.fci }), harp: 0.4 }); delete o.stirrups;
+    }
+    return { model: o, name: nm || (m.pattern && m.pattern.name) || 'as entered', std: !!nm, offL, offR, x0: spans.slice(0, k).reduce((a, v) => a + v, 0) + offL, L };
+  }
+  const iaPastText = (L, lim) => 'Deck steel past the eighth points, reported and not checked: the added bars over the piers stop at the eighth points of the spans, a Bureau detail (BDM 5.4.1.4.1.7), and just past them the full-length bars alone give a ' + lim + ' −M ratio of ' +
+    L.map(q => q.ratio.toFixed(2) + ' in span ' + q.k + (q.need ? ' (falls to 1.0 about ' + q.need.toFixed(0) + ' ft from the CL pier)' : '')).join(', ') + '. The BDM needs no deck steel check on typical bridges that use the deck standard sheets; enter a cut-off length to check another detail.';
   function runCaseIA(m, llc) {
-    const IA = iowaOpts(m);
-    const spans = (m.spans || []).map(Number), cont = spans.length > 1 && m.continuous !== false;
-    const mS = cont ? Object.assign({}, m, { continuous: false, _iaCont: true }) : m;
-    const A = runCase(mS, llc);
-    A.iaCont = cont;
+    const IA = iowaOpts(m), sp = m._span;
+    const A = runCase(m, llc);
     if (IA.harpEnv && A.strands.groups.some(g => g.draped)) {
       const h0 = +m.harp > 0 ? +m.harp : 0.4, ids = ['release', 'svc1', 'svc3', 'fatigue'];
       A.iaEnv = [];
       [[0.35, 0], [h0, 1], [h0, -1], [0.35, 1], [0.35, -1]].forEach(([hf, sh]) => {
-        const V = runCase(Object.assign({}, mS, { harp: hf, _endShift: sh }), llc);
+        const V = runCase(Object.assign({}, m, { harp: hf, _endShift: sh }), llc);
         const r = {}; ids.forEach(id => {
           const c = V.checks.find(q => q.id === id), c0 = A.checks.find(q => q.id === id); r[id] = c ? c.ratio : null;
           if (c && c0 && c.ratio > c0.ratio + 1e-9) Object.assign(c0, { ratio: c.ratio, where: c.where, src: c.src, detail: (c.detail ? c.detail + '; ' : '') + 'hold-down ' + hf + 'L, end strand group ' + (sh ? (sh > 0 ? '+1 in.' : '−1 in.') : 'nominal'), envelope: { harp: hf, shift: sh } });
@@ -2076,20 +2104,49 @@ input,select,textarea{--line:var(--field-line);--line-2:var(--field-line)}
         A.iaEnv.push({ harp: hf, shift: sh, ratios: r });
       });
     }
-    if (cont) {
-      const B = runCase(m, llc);
-      const nf = B.checks.find(q => q.id === 'negflex');
-      if (nf) A.checks.push(Object.assign({}, nf, { label: nf.label + ', deck over piers (continuity)' }));
-      B.pois.forEach(q => { if (q.MrN == null) return; const p = A.pois.find(r => Math.abs(r.x - q.x) < 1e-6); if (p) Object.assign(p, { MLLn: q.MLLn, MuN: q.MuN, MrN: q.MrN, fneg: q.fneg, As: q.As, contN: true }); });
-      A.deflection = B.deflection;
-      const dA = A.checks.findIndex(c => c.id === 'defl'), dB = B.checks.find(c => c.id === 'defl');
-      if (dA >= 0 && dB) A.checks[dA] = dB;
-      if (A.rating && B.rating && A.rating.rows) { B.rating.rows.filter(r => /\(−M\)/.test(r.lim)).forEach(r => A.rating.rows.push(r)); summarizeRating(A.rating, llc.limS || 'Strength I'); }
-      A.iaPier = B.pierChecks;
-    }
+    if (sp && sp.cont) {
+      // the continuous girder, CL pier spans, once per live load: deck steel over the piers and live-load deflection
+      const key = JSON.stringify(llc); if (!sp.cache.has(key)) sp.cache.set(key, runCase(sp.girder, llc));
+      const B = sp.cache.get(key), xa = B.supX[sp.k], xb = B.supX[sp.k + 1], inSpan = x => x >= xa - 1e-6 && x <= xb + 1e-6;
+      const at = x => { const j = sp.k > 0 && (sp.k === sp.n - 1 || x - xa <= xb - x) ? sp.k : sp.k + 1, d = Math.abs(x - B.supX[j]); return d < 1e-6 ? 'pier ' + j + ', at the CL pier' : 'pier ' + j + ', ' + d.toFixed(2) + ' ft from the CL pier'; };
+      A.negPois = B.pois.filter(q => q.MrN != null && inSpan(q.x)).map(q => Object.assign({}, q, { x: q.x - sp.x0, xBridge: q.x, at: at(q.x), fcN: B.materials.fc }));
+      const lim = llc.limS || 'Strength I', rOf = q => (q.MrN > 0 ? -q.MuN / q.MrN : Infinity), top = L => L.reduce((a, q) => (!a || rOf(q) > rOf(a) ? q : a), null);
+      // cut-off left blank: the bars stop at the eighth points, a fixed detail (BDM 5.4.1.4.1.7 (4)) shorter than 5.10.8.1.2c gives, so
+      // the check covers the bars' own length and what the full-length bars carry beyond it is reported, not checked
+      const ng = m.neg || {}, eighth = (ng.cutoff == null || ng.cutoff === '') && (+ng.AsTopCut || 0) + (+ng.AsBotCut || 0) > 0;
+      A.negPois.forEach(q => { q.past = eighth && !(q.xBridge - xa <= (xb - xa) / 8 + 1e-6 && sp.k > 0) && !(xb - q.xBridge <= (xb - xa) / 8 + 1e-6 && sp.k < sp.n - 1); });
+      const w = top(A.negPois.filter(q => !q.past)), past = top(A.negPois.filter(q => q.past));
+      if (w) A.checks.push({ id: 'negflex', label: lim + ' flexure (−M), deck over piers (continuity)', ratio: rOf(w), where: w.at, detail: 'Mu ' + Math.round(w.MuN) + ', φMn ' + Math.round(w.MrN) + ' k-ft', src: w });
+      if (past && rOf(past) > 1) {
+        const far = past.xBridge - xa < xb - past.xBridge && sp.k > 0 ? [xa, 1] : [xb, -1], L = A.negPois.filter(q => q.past && (q.xBridge - far[0]) * far[1] >= 0 && Math.abs(q.xBridge - far[0]) < (xb - xa) * 0.75).sort((p, q) => Math.abs(p.xBridge - far[0]) - Math.abs(q.xBridge - far[0]));
+        let need = null; for (let i = 1; i < L.length && need == null; i++) { const p = -L[i - 1].MuN - L[i - 1].MrN, q = -L[i].MuN - L[i].MrN; if (p > 0 && q <= 0) need = Math.abs(L[i - 1].xBridge - far[0]) + Math.abs(L[i].xBridge - L[i - 1].xBridge) * p / (p - q); }
+        A.negPast = { ratio: rOf(past), at: past.at, need, text: iaPastText([{ k: sp.k + 1, ratio: rOf(past), need }], lim) };
+        A.warn.push(A.negPast.text); A.negPast.lim = lim;
+      }
+      const d = B.deflection.find(q => q.span === sp.k + 1), c = A.checks.find(q => q.id === 'defl');
+      if (d) { A.deflection = [d]; if (c) Object.assign(c, { ratio: d.ratio, where: 'span ' + d.span, detail: 'δ ' + d.delta.toFixed(2) + ' in., L/1000 = ' + (B.spans[sp.k] * 12 / 1000).toFixed(2) + ' in.', src: d }); }
+      if (A.rating && B.rating) { B.rating.rows.filter(r => /\(−M\)/.test(r.lim) && inSpan(r.x) && A.negPois.some(q => !q.past && Math.abs(q.xBridge - r.x) < 1e-6)).forEach(r => A.rating.rows.push(Object.assign({}, r, { x: r.x - sp.x0 }))); summarizeRating(A.rating, lim); }
+    } else if (sp) A.deflection.forEach(d => { d.span = sp.k + 1; });
     return A;
   }
+  // Iowa bulb tees in two or more spans: one result per span. The result returned is the span with the highest check ratio; bySpan holds all
   function run(m) {
+    const n = (m.spans || []).length;
+    if (m.code === 'lfd' || !isIowa(m) || n < 2 || m.spans.some(L => !(+L > 0))) return runGirder(m);
+    const t0 = Date.now(), cont = m.continuous !== false, S = m.spans.map((L, k) => { try { return iowaSpanModel(m, k); } catch (e) { throw new Error('Span ' + (k + 1) + ': ' + e.message); } });
+    // one stiffness and one bottom-flange strength for the continuous girder: the lowest of the beams
+    const lo = k => Math.min(...S.map(s => +s.model.beam[k])), cache = new Map(), girder = Object.assign({}, S[0].model, { spans: m.spans, continuous: true, beam: Object.assign({}, m.beam, { fc: lo('fc'), fci: Math.min(lo('fci'), lo('fc')) }) });
+    const by = S.map((s, k) => {
+      let r; try { r = runGirder(Object.assign({}, s.model, { _iaCont: cont, _span: { k, n, cont, x0: s.x0, girder, cache } })); } catch (e) { throw new Error('Span ' + (k + 1) + ' (' + s.name + '): ' + e.message); }
+      const w = r.checks.reduce((a, c) => (!a || c.ratio > a.ratio ? c : a), null);
+      return Object.assign(r, { spanNo: k + 1, beamName: s.name, spanModel: s.model, worst: { ratio: w.ratio, label: w.label }, bridge: { spans: m.spans.map(Number), n, cont, x0: s.x0, offL: s.offL, offR: s.offR, fcPier: girder.beam.fc } });
+    });
+    const g = by.reduce((a, r) => (r.worst.ratio > a.worst.ratio + 1e-9 ? r : a)), W = new Map();
+    by.forEach(r => new Set(r.warn).forEach(t => { if (r.negPast && t === r.negPast.text) return; if (!W.has(t)) W.set(t, []); W.get(t).push(r.spanNo); }));
+    const past = by.filter(r => r.negPast); if (past.length) W.set(iaPastText(past.map(r => ({ k: r.spanNo, ratio: r.negPast.ratio, need: r.negPast.need })), past[0].negPast.lim), by.map(r => r.spanNo));
+    return Object.assign({}, g, { bySpan: by, ms: Date.now() - t0, warn: [...W].map(([t, k]) => (k.length === n || /^Span \d/.test(t) ? t : 'Span' + (k.length > 1 ? 's ' : ' ') + k.join(', ') + ': ' + t)) });
+  }
+  function runGirder(m) {
     if (m.code === 'lfd') {
       const Lf = lfdOpts(m);
       const base = runCase(m, { kind: 'hs', name: Lf.vehicle, gS: 1.3 * 1.67, limS: 'Group I', lfd: Lf });
@@ -2541,8 +2598,8 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     return { L, demand: Mu, cap: p.Mr, ok: ok && close(Mu, p.MuP), unit: 'k-ft' };
   }
   function wsFlexNeg(res, p) {
-    const L = [], F = p.fneg;
-    L.push({ note: 'Demand' });
+    const L = [], F = p.fneg, fcP = p.fcN || res.materials.fc; // beam concrete at the pier
+    L.push({ note: p.at ? 'Demand: loads applied after the deck cures, so no DC1 (BDM 5.4.1.4.1.7)' : 'Demand' });
     const Mu = muLines(p, -1, L);
     L.push({ note: 'Resistance: deck reinforcement in tension, beam bottom flange in compression (DG 3.4)' });
     let ok = false;
@@ -2551,11 +2608,11 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
       L.push({ lhs: 'd_{s}', sub: 'from the bottom of the beam to the centroid of A_{s}', res: fn(F.ds, 2), unit: 'in.' });
       let c, a, Mn;
       if (F.case === 'NA in bottom flange') {
-        c = F.As * F.fy / (F.a1 * res.materials.fc * F.b1 * F.bb); a = F.b1 * c; Mn = F.As * F.fy * (F.ds - a / 2) / 12;
-        L.push({ lhs: 'c', expr: '\\f{A_{s}f_{y}}{α_{1}f′_{c}β_{1}b}', sub: '\\f{' + fn(F.As, 2) + '×60}{0.85×' + fn(res.materials.fc, 2) + '×' + fn(F.b1, 3) + '×' + fn(F.bb, 2) + '}', res: fn(c, 3), unit: 'in.', ref: '5.6.3.1.1-4' });
+        c = F.As * F.fy / (F.a1 * fcP * F.b1 * F.bb); a = F.b1 * c; Mn = F.As * F.fy * (F.ds - a / 2) / 12;
+        L.push({ lhs: 'c', expr: '\\f{A_{s}f_{y}}{α_{1}f′_{c}β_{1}b}', sub: '\\f{' + fn(F.As, 2) + '×60}{0.85×' + fn(fcP, 2) + '×' + fn(F.b1, 3) + '×' + fn(F.bb, 2) + '}', res: fn(c, 3), unit: 'in.', ref: '5.6.3.1.1-4' });
         L.push({ lhs: 'M_{n}', expr: 'A_{s}f_{y}(d_{s} − \\f{a}{2})', sub: fn(F.As, 2) + '×60×(' + fn(F.ds, 2) + ' − \\f{' + fn(a, 3) + '}{2}) / 12', res: fx(Mn, 0), unit: 'k-ft', ref: '5.6.3.2.2-1' });
       } else {
-        const fc = res.materials.fc, Ff = F.a1 * fc * (F.bb - F.bw) * F.tb;
+        const fc = fcP, Ff = F.a1 * fc * (F.bb - F.bw) * F.tb;
         c = (F.As * F.fy - Ff) / (F.a1 * fc * F.b1 * F.bw); a = F.b1 * c; Mn = (F.As * F.fy * (F.ds - a / 2) + Ff * (a / 2 - F.tb / 2)) / 12;
         L.push({ lhs: 'C_{f}', expr: 'α_{1}f′_{c}(b − b_{w})h_{f}', sub: '0.85×' + fn(fc, 2) + '×(' + fn(F.bb, 2) + ' − ' + fn(F.bw, 2) + ')×' + fn(F.tb, 2), res: fx(Ff, 1), unit: 'k' });
         L.push({ lhs: 'c', expr: '\\f{A_{s}f_{y} − C_{f}}{α_{1}f′_{c}β_{1}b_{w}}', sub: '\\f{' + fn(F.As, 2) + '×60 − ' + fx(Ff, 1) + '}{0.85×' + fn(fc, 2) + '×' + fn(F.b1, 3) + '×' + fn(F.bw, 2) + '}', res: fn(c, 3), unit: 'in.', ref: '5.6.3.1.1-3' });
@@ -2955,12 +3012,12 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
 
   // ---------- figures ----------
   function elevation(F, res, gov) {
-    const L = res.supX[res.supX.length - 1];
+    const L = res.supX[res.supX.length - 1], nS = res.bridge ? res.bridge.n : res.supX.length - 1;
     F.box(104, (d, x0, y0, w) => {
       const X = v => x0 + 10 + (w - 20) * v / L, yG = y0 + 46;
       res.beams.forEach(b => { const a = b.xa - res.ext, z = a + b.Lb; d.rect(X(a) + 0.8, yG - 8, X(z) - X(a) - 1.6, 8, { fill: [0.86, 0.87, 0.86], stroke: [0.5, 0.52, 0.55], w: 0.4 }); });
       if (res.comp) d.rect(X(0), yG - 11, X(L) - X(0), 3, { fill: [0.75, 0.77, 0.78] });
-      res.supX.forEach((s, k) => { const xx = X(s); d.poly([[xx, yG], [xx - 5, yG + 9], [xx + 5, yG + 9]], { fill: [0.3, 0.32, 0.35], close: true }); d.text(xx - 3, yG + 19, k === 0 || k === res.supX.length - 1 ? 'A' + (k ? 2 : 1) : 'P' + k, { size: 6.5, color: [0.35, 0.38, 0.4] }); });
+      res.supX.forEach((s, k) => { const xx = X(s); d.poly([[xx, yG], [xx - 5, yG + 9], [xx + 5, yG + 9]], { fill: [0.3, 0.32, 0.35], close: true }); d.text(xx - 3, yG + 19, (j => (j === 0 || j === nS ? 'A' + (j ? 2 : 1) : 'P' + j))(res.bridge ? res.spanNo - 1 + k : k), { size: 6.5, color: [0.35, 0.38, 0.4] }); });
       for (let k = 0; k < res.supX.length - 1; k++) { const a = res.supX[k], b = res.supX[k + 1], t = fx(b - a, 3) + ' ft'; d.line(X(a), yG + 26, X(b), yG + 26, { w: 0.4, color: [0.5, 0.52, 0.55] }); [a, b].forEach(v => d.line(X(v), yG + 23, X(v), yG + 29, { w: 0.4, color: [0.5, 0.52, 0.55] })); d.text((X(a) + X(b)) / 2 - W.textWidth(t, 'R', 7) / 2, yG + 35, t, { size: 7, color: [0.25, 0.27, 0.3] }); }
       const grp = []; gov.forEach(g => { if (!g || g.x == null) return; const o = grp.find(q => Math.abs(X(q.x) - X(g.x)) < 6); if (o) o.tag += ' ' + g.tag; else grp.push({ x: g.x, tag: g.tag }); }); gov = grp;
       gov.forEach((g, k) => { if (!g || g.x == null) return; const xx = X(g.x); d.line(xx, yG - 12, xx, yG - 24 - (k % 3) * 8, { w: 0.5, color: F.pal.accent }); d.circle(xx, yG - 12, 1.6, { fill: F.pal.accent }); d.text(xx + 2, yG - 25 - (k % 3) * 8, g.tag, { font: 'B', size: 6.5, color: F.pal.accent }); });
@@ -3002,26 +3059,36 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
   }
 
   // ---------- report ----------
+  // girder lines with one result per span: every span in one file, each with its own title block
   async function build(model, res, opts) {
+    if (!res.bySpan) return buildOne(model, res, opts);
+    if (opts.spanNo) { const r = res.bySpan[opts.spanNo - 1]; return buildOne(r.spanModel, r, Object.assign({}, opts, { record: model, bySpan: res.bySpan })); }
+    let F = null;
+    for (const r of res.bySpan) F = await buildOne(r.spanModel, r, Object.assign({}, opts, { record: model, bySpan: res.bySpan, _F: F, _hold: true, _last: r === res.bySpan[res.bySpan.length - 1] }));
+    return F.finish();
+  }
+  async function buildOne(model, res, opts) {
     const mode = opts.mode || 'summary', meta = opts.meta || {};
     LFDR = !!res.lfd;
     const edName = LFDR ? 'AASHTO Standard Specifications 17th Ed. (2002) LFD / MBE LFR' : res.iowa ? 'AASHTO LRFD 10th Edition (2024) / Iowa DOT LRFD BDM 5.4 / MBE LRFR' : 'AASHTO LRFD 10th Edition (2024) / IDOT Bridge Manual / MBE LRFR';
-    const inputId = hash(JSON.stringify(Object.assign({}, model, { report: undefined })));
+    const inputId = hash(JSON.stringify(Object.assign({}, opts.record || model, { report: undefined })));
     const now = new Date(), stamp = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0') + ' ' + String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
     const titleTxt = mode === 'summary' ? 'Calculation summary' : mode === 'all' ? 'Comprehensive calculation — all analysis points' : 'Comprehensive calculation — tenth points and governing locations';
     const structure = meta.structure || '(structure number)';
-    const F = new W.Flow({
+    const F = opts._F || new W.Flow({
       info: { title: 'Concrete line girder ' + titleTxt.toLowerCase() + ' — ' + structure, subject: edName, creator: 'Bridge SE Concrete Line Girder ' + (opts.appVersion || '') },
       header: (d, i, n, m) => { if (i === 1) return; d.text(m.l, 34, 'Concrete Line Girder · ' + structure, { font: 'B', size: 8, color: F.pal.ink }); d.text(d.W - m.r - W.textWidth(titleTxt, 'R', 8), 34, titleTxt, { size: 8, color: F.pal.mute }); d.line(m.l, 40, d.W - m.r, 40, { w: 0.4, color: F.pal.rule }); },
       footer: (d, i, n, m) => { const y = d.H - 30; d.line(m.l, y - 9, d.W - m.r, y - 9, { w: 0.4, color: F.pal.rule }); d.text(m.l, y, 'Bridge SE Concrete Line Girder ' + (opts.appVersion || '') + ' · ' + edName, { size: 6.6, color: F.pal.mute }); d.text(m.l, y + 8.5, 'Generated ' + stamp + ' · input ID ' + inputId, { size: 6.6, color: F.pal.mute }); const s = 'Designed by ' + (meta.designedBy || '______') + '    Checked by ______'; d.text(d.W - m.r - W.textWidth(s, 'R', 6.8), y, s, { size: 6.8, color: F.pal.mute }); const t = 'Sheet ' + i + ' of ' + n; d.text(d.W - m.r - W.textWidth(t, 'B', 6.8), y + 8.5, t, { font: 'B', size: 6.8, color: F.pal.ink }); }
     });
     const deck = res.kind === 'deck';
     // ---- title block
-    F.doc.text(F.m.l, 50, 'CONCRETE LINE GIRDER CHECK', { font: 'B', size: 9, color: F.pal.accent });
-    F.y = 58; F.doc.text(F.m.l, F.y + 18, titleTxt, { font: 'B', size: 17, color: F.pal.ink }); F.y += 30;
+    if (opts._F) F.newPage();
+    const yT = opts._F ? 62 : 50;
+    F.doc.text(F.m.l, yT, 'CONCRETE LINE GIRDER CHECK' + (res.bySpan || opts.bySpan ? ' — SPAN ' + res.spanNo + ' OF ' + res.bridge.n + ', ' + res.beamName : ''), { font: 'B', size: 9, color: F.pal.accent });
+    F.y = yT + 8; F.doc.text(F.m.l, F.y + 18, titleTxt, { font: 'B', size: 17, color: F.pal.ink }); F.y += 30;
     F.doc.text(F.m.l, F.y + 9, edName, { size: 9, color: F.pal.mute }); F.y += 18;
     const girderDef = (deck ? 'Deck beam' : (model.girder === 'exterior' ? 'Exterior' : 'Interior') + ' beam') + ', ' + res.spans.length + ' span' + (res.spans.length > 1 ? 's' + (res.cont ? ', continuous for live load' : '') : '');
-    const tb = [['Structure number', meta.structure || ''], ['Bridge / feature', meta.bridge || model.name || ''], ['Location', meta.location || ''], ['Girder', meta.girder || girderDef]];
+    const tb = [['Structure number', meta.structure || ''], ['Bridge / feature', meta.bridge || model.name || ''], ['Location', meta.location || ''], ['Girder', (meta.girder || (res.bridge ? (model.girder === 'exterior' ? 'Exterior' : 'Interior') + ' beam' : girderDef)) + (res.bridge ? ', span ' + res.spanNo + ' of ' + res.bridge.n + ' (' + res.beamName + ')' : '')]];
     F.box(4 * 20 + 46, (d, x0, y0, w) => {
       const rowH = 20, lw = 120;
       tb.forEach((r, k) => { const y = y0 + k * rowH; d.rect(x0, y, w, rowH, { stroke: F.pal.rule, w: 0.5 }); d.rect(x0, y, lw, rowH, { fill: F.pal.head }); d.text(x0 + 6, y + 13, r[0], { size: 8, color: F.pal.mute }); { // long names: smaller type down to 7 pt, then shortened with an ellipsis, so the text stays in its cell
@@ -3047,6 +3114,10 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     F.para(nOver ? nOver + ' of ' + C.length + ' checks exceed 1.0; highest ratio ' + (worstR === Infinity ? 'unbounded (∞)' : fn(worstR, 2)) + '.' : (res.pedOpen ? 'Gravity checks shown are satisfied' + (res.shearChecked ? '' : ', shear not checked') : res.shearChecked ? 'All design checks satisfied' : 'Checks run are satisfied; shear not checked (no shear reinforcement entered)') + '; highest ratio ' + (worstR === Infinity ? 'unbounded (∞)' : fn(worstR, 2)) + '.', { font: 'B', size: 10, color: nOver ? RED : res.shearChecked ? GRN : AMB });
     if (res.pedOpen) F.para('Not checked here; a separate analysis is needed: ' + res.pedOpen.join('; ') + '.', { size: 9, color: [0.7, 0.15, 0.12] });
     F.table([{ h: 'Check', w: 2.6 }, { h: 'Location', w: 1.6 }, { h: 'Values', w: 5 }, { h: 'Ratio', w: 0.8, a: 'r' }], C.map(c => [c.label, c.where, c.detail || '', { t: fr(c.ratio), f: 'B', color: rCol(c.ratio) }]));
+    if (opts.bySpan) { F.h3('Beams by span');
+      F.table([{ h: 'Span', w: 0.5 }, { h: 'Beam', w: 1 }, { h: 'Bearing span, ft', w: 1.1, a: 'r' }, { h: 'Highest ratio', w: 1, a: 'r' }, { h: 'Check', w: 3.4 }, { h: 'Inventory RF', w: 1, a: 'r' }, { h: 'Operating RF', w: 1, a: 'r' }],
+        opts.bySpan.map(q => [String(q.spanNo) + (q === res ? ' *' : ''), q.beamName, fn(q.spans[0], 2), { t: fr(q.worst.ratio), f: 'B', color: rCol(q.worst.ratio) }, q.worst.label, q.rating.inventory ? { t: fn(q.rating.inventory.inv, 2), f: 'B', color: rfCol(q.rating.inventory.inv) } : '—', q.rating.operating ? fn(q.rating.operating.op, 2) : '—']));
+      F.para('* This part of the report. Distances x are from the left CL bearing of the span.', { size: 7.6, color: F.pal.mute }); }
     const R = res.rating;
     const LV = res.live || {}, PM = res.permit, RL = res.ratingLoad;
     if (LFDR) {
@@ -3073,7 +3144,7 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     const mt = res.materials, ls = res.losses, ld = res.loads, st = res.strands;
     const desc = [
       ['Beam', res.shapeData.name + (deck ? '' : ', ' + (model.girder === 'exterior' ? 'exterior' : 'interior'))],
-      ['Spans', res.spans.map(s => fx(+s, 3)).join(' – ') + ' ft' + (res.spans.length > 1 ? (res.cont ? ', continuous for DC2, DW and LL' : ', simple spans') : '')],
+      ['Spans', res.bridge ? 'span ' + res.spanNo + ' of ' + res.bridge.n + ', ' + fx(res.spans[0], 3) + ' ft CL bearing to CL bearing; girder line ' + res.bridge.spans.map(q => fx(q, 3)).join(' – ') + ' ft' + (res.bridge.cont ? ', continuous for DC2, DW and LL (deck steel and deflection)' : ', simple spans') : res.spans.map(s => fx(+s, 3)).join(' – ') + ' ft' + (res.spans.length > 1 ? (res.cont ? ', continuous for DC2, DW and LL' : ', simple spans') : '')],
       ['Beams', (model.nBeams || res.df.Nb) + (deck ? ' deck beams' : ' at ' + model.S + ' ft') + ', roadway ' + model.roadway + ' ft, skew ' + (model.skew || 0) + '°'],
       ['Concrete', "beam f′c " + mt.fc + " ksi, f′ci " + mt.fci + ' ksi; Eci ' + fx(mt.Eci, 0) + ', Ec ' + fx(mt.Eb, 0) + ' ksi' + (LFDR ? ' (8.7.1)' : '') + (res.comp ? '; deck f′c ' + (model.deck || {}).fc + ' ksi' : '')],
       ['Deck', res.comp ? (model.deck.t + ' in. slab, ' + (model.deck.fillet || 0) + ' in. fillet; b_eff ' + fn(res.section.comp.beff, 1) + ' in., tributary ' + fn(res.loads.trib * 12, 1) + ' in.') : (model.overlay ? model.overlay.t + ' in. ' + model.overlay.type + ' overlay, noncomposite' : 'noncomposite')],
@@ -3132,9 +3203,8 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
     F.math(plain(ratL));
 
     if (mode === 'summary') {
-      F.h2('Basis and limitations');
-      F.bullets((opts.methodNotes || []).slice(0, 40), { size: 7.6 });
-      return F.finish();
+      if (!opts._hold || opts._last) { F.h2('Basis and limitations'); F.bullets((opts.methodNotes || []).slice(0, 40), { size: 7.6 }); }
+      return opts._hold ? F : F.finish();
     }
 
     // ================= comprehensive =================
@@ -3185,9 +3255,16 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
         sh.map(q => [fn(q.x, 2), fx(q.Vu, 1), fx(q.Mu, 0), fn(q.dv, 1), q.simp ? fx(q.simp.Vci, 0) + ' / ' + fx(q.simp.Vcw, 0) : fn(q.es * 1000, 3) + ' / ' + fn(q.theta, 1), fx(q.Vc, 1), fx(q.Vs, 1), fn(q.Vp, 1), fx(0.9 * q.Vn, 1), { t: fn(q.ratio, 3), color: rCol(q.ratio) }, fn(q.Av, 2) + ' / ' + fn(q.s, 1), fn(q.sRatio, 2), q.iRatio == null ? '—' : { t: fn(q.iRatio, 3), color: rCol(q.iRatio) }, { t: fn(q.lRatio, 3), color: rCol(q.lRatio) }]), { size: 6.6, hl: k => isGov(sh[k].x) });
     }
     F.h1('Release stresses');
-    F.para(res.releaseHow ? 'Supports: ' + res.releaseHow + '.' : '', { size: 8, color: F.pal.mute });
-    F.table([{ h: 'z, ft', w: 0.8, a: 'r' }, { h: 'Beam L, ft', w: 0.9, a: 'r' }, { h: 'F, k', w: 0.9, a: 'r' }, { h: 'e, in.', w: 0.8, a: 'r' }, { h: 'M, k-ft', w: 0.9, a: 'r' }, { h: 'f top', w: 0.9, a: 'r' }, { h: 'f bottom', w: 0.9, a: 'r' }, { h: 'Comp. ratio', w: 0.9, a: 'r' }, { h: 'Tens. ratio', w: 0.9, a: 'r' }],
+    F.para((res.releaseHow ? 'Supports: ' + res.releaseHow + '.' : '') + (res.iowa ? ' Fi is the initial prestress at the jacking stress and ei its eccentricity on the transformed initial section, so elastic shortening is not subtracted (BDM 5.4.1.4.1.4).' : ''), { size: 8, color: F.pal.mute });
+    F.table([{ h: 'z, ft', w: 0.8, a: 'r' }, { h: 'Beam L, ft', w: 0.9, a: 'r' }, { h: res.iowa ? 'Fi, k' : 'F, k', w: 0.9, a: 'r' }, { h: res.iowa ? 'ei, in.' : 'e, in.', w: 0.8, a: 'r' }, { h: 'M, k-ft', w: 0.9, a: 'r' }, { h: 'f top', w: 0.9, a: 'r' }, { h: 'f bottom', w: 0.9, a: 'r' }, { h: 'Comp. ratio', w: 0.9, a: 'r' }, { h: 'Tens. ratio', w: 0.9, a: 'r' }],
       res.release.map(r => [fn(r.z, 2), fn(r.Lb, 2), fx(r.F, 0), fn(r.e, 2), fx(r.M, 0), fn(r.ft, 3), fn(r.fb, 3), { t: fn(r.ratioC, 3), color: rCol(r.ratioC) }, { t: fn(r.ratioT, 3), color: rCol(r.ratioT) }]), { size: 7 });
+    if (res.negPois && res.negPois.length) {
+      F.h1('Deck steel over the piers');
+      F.para('Continuous girder, CL pier spans, for DC2, DW and live load; bottom flange concrete ' + fn(res.bridge.fcPier, 2) + ' ksi, the lowest of the beams.' + (res.negPast ? ' Points past the eighth-point cut-off are reported, not checked (BDM 5.4.1.4.1.7).' : ''), { size: 8, color: F.pal.mute });
+      F.table([{ h: 'Location', w: 2.2 }, { h: 'M DC2', w: 0.8, a: 'r' }, { h: 'M DW', w: 0.8, a: 'r' }, { h: 'M LL−', w: 0.8, a: 'r' }, { h: 'Mu−', w: 0.8, a: 'r' }, { h: 'As top / bottom, in.²', w: 1.3, a: 'r' }, { h: 'φMn−', w: 0.8, a: 'r' }, { h: 'Ratio', w: 0.8, a: 'r' }],
+        res.negPois.map(q => { const r = q.MrN > 0 ? -q.MuN / q.MrN : Infinity; return [q.at + (q.past ? ' †' : ''), fx(q.MDC2, 0), fx(q.MDW, 0), fx(q.MLLn, 0), fx(q.MuN, 0), fn(q.As.At, 2) + ' / ' + fn(q.As.Ab, 2), fx(q.MrN, 0), { t: fr(r), color: rCol(r) }]; }), { size: 7.2 });
+      if (res.negPois.some(q => q.past)) F.para('† Past the added bars.', { size: 7.4, color: F.pal.mute });
+    }
     if (res.pierChecks && res.pierChecks.length) {
       F.h1('Pier regions');
       if (LFDR) F.table([{ h: 'Pier', w: 0.6 }, { h: 'As, in.²', w: 0.8, a: 'r' }, { h: 'ds, in.', w: 0.8, a: 'r' }, { h: 'Ms, k-ft', w: 0.9, a: 'r' }, { h: 'fs, ksi', w: 0.8, a: 'r' }, { h: 'fs allow (z), ksi', w: 1.2, a: 'r' }, { h: 'Crack ratio', w: 0.9, a: 'r' }, { h: 'ff / allow, ksi', w: 1.2, a: 'r' }, { h: 'Fatigue ratio', w: 0.9, a: 'r' }],
@@ -3212,13 +3289,14 @@ if (typeof module !== 'undefined') module.exports = PDF_METRICS;
         res.camber.map(c => [String(c.span), fn(c.Lb, 2), fn(c.Dcp, 3), fn(c.Dcb, 3), fn(c.Ds, 3), fn(c.erect, 3), fn(c.final, 3)]), { size: 7.2 });
       if (res.deflection && res.deflection.length) F.table([{ h: 'Span', w: 0.6 }, { h: 'LL deflection, in.', w: 1.2, a: 'r' }, { h: 'L/' + (res.deflection[0].den || 800) + ', in.', w: 1, a: 'r' }, { h: 'Ratio', w: 0.8, a: 'r' }], res.deflection.map(q => [String(q.span), fn(q.delta, 3), fn(q.limit, 3), { t: fn(q.ratio, 3), color: rCol(q.ratio) }]), { size: 7.2 });
     }
+    if (opts._hold && !opts._last) return F;
     F.h1('Basis and limitations');
     F.bullets((opts.methodNotes || []).concat((res.notes || []).filter((v, i, a) => a.indexOf(v) === i)), { size: 7.6 });
     F.h3('Input record');
     F.para('Input ID ' + inputId + '. The complete input below reproduces this calculation when pasted into Save or load input.', { size: 7.8, color: F.pal.mute });
-    const js = JSON.stringify(model);
+    const js = JSON.stringify(opts.record || model);
     for (let i = 0; i < js.length; i += 118) { F.need(9); F.doc.text(F.m.l, F.y + 7, js.slice(i, i + 118), { font: 'M', size: 6.3, color: F.pal.ink }); F.y += 8.4; }
-    return F.finish();
+    return opts._hold ? F : F.finish();
   }
   const api = { build, _t: { wsFlexPos, wsFlexNeg, wsSvc1, wsSvc3, wsFat, wsRelease, wsShear, wsMinReinf, wsLong, wsRating } };
   if (typeof module !== 'undefined') module.exports = api; else root.PPCReport = api;
@@ -3429,10 +3507,13 @@ const iaZones = sb => sb.stir.flatMap(([a, b, sp]) => [{ from: a, to: b, Av: 0.6
   .filter(q => q.to > q.from).sort((x, y) => x.from - y.from).reduce((a, q) => { const l = a[a.length - 1]; if (l && l.s === q.s && Math.abs(l.to - q.from) < 1e-6) l.to = q.to; else a.push(q); return a; }, []);
 // the Iowa section defaults (BDM 5.4.1.2.1 and the standard beam design basis); switching back to an IDOT section removes the Iowa-only deck inputs
 function iaDefaults(m, sb) {
-  Object.assign(m, { S: sb && sb.S < 9.25 ? sb.S : 9.25, overhang: 3.5, parapetWidth: 1.583, nBeams: 5 });
+  Object.assign(m, { S: sb && sb.S < 9.25 ? sb.S : 9.25, overhang: 3.5, parapetWidth: 1.583, nBeams: 5, pierBrg: 1, ext: 0.6667 });
   m.roadway = +(4 * m.S + 2 * 3.5 - 2 * 1.583).toFixed(3);
   m.deck = Object.assign({}, m.deck, { t: 8.5, tStruct: 7.75, fc: 4, fillet: 1.5, haunchInProps: 0.5 });
   m.loads = Object.assign({}, m.loads, { parapet: 0.59, fws: 20, fwsDist: 'equal' });
+  // deck steel over the piers: the bar areas per foot of the deck standard sheets near 95 ft spans (#5 full length, #8 added), the added
+  // bars cut at the eighth points (blank)
+  m.neg = Object.assign({}, m.neg, { AsTop: +(0.309 * m.S).toFixed(2), AsTopCut: +(0.983 * m.S).toFixed(2), AsBot: +(0.27 * m.S).toFixed(2), AsBotCut: +(1.082 * m.S).toFixed(2), bar: 1, s: 5.4, cutoff: null });
   m.strand.d = 0.6; m.harp = 0.4;
   if (m.lift) m.lift.Lc = 0;
 }
@@ -3440,6 +3521,18 @@ function iaApplyBeam(m, sb) { // a standard beam sets its concrete, stirrups and
   m.beam = Object.assign({}, m.beam, { fc: sb.fc, fci: sb.fci }); m.stirMode = 'std'; m.harp = 0.4;
   if (+m.S > sb.S + 1e-3) m.S = sb.S; // the longest beams are detailed for narrower spacing
   if (!(m.continuous && (m.spans || []).length > 1)) { m.spans = [sb.span]; m.ext = +((sb.Lb - sb.span) / 2).toFixed(4); }
+}
+// Iowa girder lines of two or more spans: the bearing-to-bearing length of each span and the standard beam for it (the shortest that reaches)
+const iaMulti = m => isIA(m) && (m.spans || []).length > 1;
+const iaBrgSpan = (m, k) => { const n = m.spans.length, pb = m.continuous !== false ? (m.pierBrg != null ? +m.pierBrg : 1.125) : 0; return +m.spans[k] - (k > 0 ? pb : 0) - (k < n - 1 ? pb : 0); };
+const iaBeamFor = (m, L) => { const pl = (D.patterns[m.shape] || []).filter(p => D.iowa[p.name]), p = pl.find(q => D.iowa[q.name].span >= L - 0.5); return p ? p.name : ''; };
+function iaPickBySpan(m) { m.spanBeams = m.spans.map((_, k) => iaBeamFor(m, iaBrgSpan(m, k))); }
+function iaSpanTable(m) {
+  const sb = Array.isArray(m.spanBeams) ? m.spanBeams : [], pl = (D.patterns[m.shape] || []).filter(p => D.iowa[p.name]);
+  const main = m.pattern && !m.pattern.custom ? m.pattern.name : 'custom pattern';
+  return '<div class="w2" style="grid-column:1/-1"><h3 style="margin:4px 0">Beam in each span</h3><table class="minitable" id="iaspans"><thead><tr><th>Span</th><th>CL brg. to CL brg., ft</th><th>Beam</th></tr></thead><tbody>' +
+    m.spans.map((_, k) => '<tr><td>' + (k + 1) + '</td><td>' + f2(iaBrgSpan(m, k)) + '</td><td><select data-sb="' + k + '" aria-label="Beam in span ' + (k + 1) + '"><option value="">As entered (' + esc(main) + ')</option>' + pl.map(p => '<option' + (sb[k] === p.name ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('') + '</select></td></tr>').join('') +
+    '</tbody></table><div><button type="button" class="xbtn" data-act="pickspans">Use the standard beam for each span</button></div><p class="hint">A standard beam brings its own strands, concrete strengths and stirrups from its sheet. “As entered” uses the pattern, f′c, f′ci and stirrups entered below. Each span is checked as a simple span on its bearing length.</p></div>';
 }
 // what the LFD inputs use when blank, from the engine
 function lfdInfo() { return R && R.lfd && R.df ? R.df.at : null; }
@@ -3494,7 +3587,7 @@ function renderRail() {
       '<div class="w2" style="grid-column:1/-1">' + chk('continuous', isIA(m) ? 'Made continuous for DC2, DW and live load (beams still designed as simple spans; continuity for the deck steel and deflection, BDM 5.4.1.4.1.1)' : 'Made continuous for DC2, DW and live load (IDOT standard continuity details; 5.12.3.3 waived)') + '</div>' +
       fld('pierBrg', 'CL pier to CL bearing', 'ft') + fld('ext', 'CL bearing to beam end', 'ft') +
       fld('pierFace', 'CL pier to face of support', 'ft') + fld('padW', 'Abutment bearing pad width', 'in.') +
-      '</div>', true);
+      (iaMulti(m) ? iaSpanTable(m) : '') + '</div>', true);
     h += grp('Cross section and deck', '<div class="fields">' +
       fld('S', 'Beam spacing S (distribution factors)', 'ft') + fld('nBeams', 'Number of beams', '') +
       fld('overhang', 'Overhang (CL beam to edge)', 'ft') + fld('parapetWidth', 'Parapet base width', 'ft') +
@@ -3570,8 +3663,8 @@ function renderRail() {
     h += grp('Negative-moment deck steel', m.continuous && (m.spans || []).length > 1 ? '<div class="fields">' +
       fld('neg.AsTop', 'Top, full length', 'in.²') + fld('neg.AsTopCut', 'Top, cut-off bars', 'in.²') +
       fld('neg.AsBot', 'Bottom, full length', 'in.²') + fld('neg.AsBotCut', 'Bottom, cut-off bars', 'in.²') +
-      fld('neg.cutoff', 'Cut-off bars extend from CL pier', 'ft') + fld('neg.bar', 'Bar diameter', 'in.') + fld('neg.s', 'Top bar spacing', 'in.') +
-      '</div><p class="hint">Areas within the effective width (beam spacing). Top bars 2¼ in. clear plus #5 transverse; bottom bars 1 in. clear plus #5.' + (isIA(m) ? ' Iowa (BDM 5.4.1.4.1.7): Strength I only, for DC2, DW and LL + IM; bars no larger than #9, top layer first, terminated at the span eighth points; the PPCB deck standard sheets cover typical spans and spacings.' : '') + '</p>' : '<p class="hint">Not used: simple spans.</p>');
+      fld('neg.cutoff', 'Cut-off bars extend from CL pier', 'ft', isIA(m) ? { ph: 'L/8' } : {}) + fld('neg.bar', 'Bar diameter', 'in.') + fld('neg.s', 'Top bar spacing', 'in.') +
+      '</div><p class="hint">Areas within the effective width (beam spacing). Top bars 2¼ in. clear plus #5 transverse; bottom bars 1 in. clear plus #5.' + (isIA(m) ? ' Iowa (BDM 5.4.1.4.1.7): Strength I only, for DC2, DW and LL + IM; bars no larger than #9, top layer first, terminated at the span eighth points (cut-off blank); the PPCB deck standard sheets cover typical spans and spacings, so take the bars for your longest adjacent span from the sheet.' : '') + '</p>' : '<p class="hint">Not used: simple spans.</p>');
     const st = Array.isArray(m.stirrups) ? m.stirrups : [];
     const iaSb = iaStdBeam(m), stdOK = !!D.stirrups[m.shape] || !!iaSb;
     h += grp('Shear reinforcement', sel('stirMode', 'Stirrups', (stdOK ? [['std', iaSb ? 'Standard beam ' + m.pattern.name + ' sheet (#5 5b1)' : 'BM Table 3.4.4.2-1 standard (#4)']] : []).concat([['entered', 'Entered zones']])) +
@@ -3599,6 +3692,7 @@ function renderRail() {
 // ---------------- model to engine ----------------
 function engineModel() {
   const m = clone(M());
+  if (!iaMulti(m) || !Array.isArray(m.spanBeams) || !m.spanBeams.slice(0, m.spans.length).some(Boolean)) delete m.spanBeams; else m.spanBeams = m.spans.map((_, k) => m.spanBeams[k] || '');
   if (m.pattern && m.pattern.custom) {
     const ctr = {}, end = {}, db = [];
     (m.pattern.rows || []).forEach(r => {
@@ -3619,7 +3713,9 @@ function engineModel() {
 }
 
 // ---------------- run ----------------
-let R = null, timer = null, Rmodel = null, Rkey = null; // Rmodel: the exact input R was computed from
+let R = null, RB = null, timer = null, Rmodel = null, Rkey = null; // RB: the whole run; R: the result shown (one span of an Iowa girder line)
+function showSpan() { const by = RB && RB.bySpan, k = state.view.iaSpan; R = by ? by[k > 0 && k <= by.length ? k - 1 : RB.spanNo - 1] : RB; if (by) R.uiMs = RB.uiMs; }
+// Rmodel: the exact input the run was computed from
 const curKey = () => { const em = engineModel(); delete em.report; return JSON.stringify(em); };
 function schedule() { clearTimeout(timer); timer = setTimeout(runNow, 220); }
 function runNow() {
@@ -3627,12 +3723,12 @@ function runNow() {
   const msgs = $('#msgs');
   try {
     const t = performance.now();
-    const em = engineModel(); delete em.report; R = E.run(em); Rmodel = em; Rkey = JSON.stringify(em);
-    R.uiMs = performance.now() - t;
-    msgs.innerHTML = R.warn.length ? '<div class="warnbox">' + R.warn.map(w => '<div>' + esc(w) + '</div>').join('') + '</div>' : '';
+    const em = engineModel(); delete em.report; RB = E.run(em); Rmodel = em; Rkey = JSON.stringify(em);
+    RB.uiMs = performance.now() - t; showSpan();
+    msgs.innerHTML = RB.warn.length ? '<div class="warnbox">' + RB.warn.map(w => '<div>' + esc(w) + '</div>').join('') + '</div>' : '';
     renderAll();
   } catch (e) {
-    R = null; Rmodel = null; Rkey = null;
+    R = null; RB = null; Rmodel = null; Rkey = null;
     msgs.innerHTML = '<div class="err"><b>Cannot run this model.</b> ' + esc(e.message) + '</div>';
     ['#c-verdict', '#c-rating', '#c-charts', '#c-section', '#c-tables'].forEach(s => { $(s).innerHTML = ''; });
   }
@@ -3640,12 +3736,18 @@ function runNow() {
 
 // ---------------- results ----------------
 const cls = r => (r > 1 + 1e-9 ? 'bad' : r > 0.95 ? 'warn' : 'ok');
-function renderAll() { renderVerdict(); renderRating(); renderCharts(); renderSection(); renderTables(); renderMethod(); renderIO(); refreshLfdPH(); }
+function renderAll() { $('#repSpanL').hidden = !(RB && RB.bySpan); renderVerdict(); renderRating(); renderCharts(); renderSection(); renderTables(); renderMethod(); renderIO(); refreshLfdPH(); }
 
 function renderVerdict() {
   const c = R.checks, over = c.filter(q => q.ratio > 1 + 1e-9);
   const worst = c.reduce((a, q) => (!a || q.ratio > a.ratio ? q : a), null);
-  let h = '<div class="card-h"><h2>Design checks</h2><span class="status">' + esc(R.code) + ' · ' + esc(liveText(R.live || {})) + ' · ' + R.pois.length + ' points · ' + Math.round(R.uiMs) + ' ms</span></div>';
+  let h = '';
+  if (RB && RB.bySpan) {
+    const n = RB.bySpan.filter(q => q.worst.ratio > 1 + 1e-9).length;
+    h += '<div class="card-h"><h2>Beams by span</h2><span class="status">' + (n ? n + ' of ' + RB.bySpan.length + ' spans exceed 1.0' : 'checks in every span ≤ 1.0') + '</span></div><div class="tbl-wrap" style="max-height:none;margin-bottom:16px"><table class="res" id="byspan"><thead><tr><th class="l">Span</th><th class="l">Beam</th><th>Bearing span, ft</th><th>Highest ratio</th><th class="l">Check</th><th>Inventory RF</th><th>Operating RF</th></tr></thead><tbody>' +
+      RB.bySpan.map(q => { const v = q.rating; return '<tr><td class="l"><button type="button" class="xbtn" data-span="' + q.spanNo + '" aria-pressed="' + (q.spanNo === R.spanNo) + '">Span ' + q.spanNo + (q.spanNo === R.spanNo ? ', shown' : '') + '</button></td><td class="l">' + esc(q.beamName) + '</td><td>' + f2(q.spans[0]) + '</td><td' + (q.worst.ratio > 1 + 1e-9 ? ' class="over"' : '') + '>' + f2(q.worst.ratio) + '</td><td class="l">' + esc(q.worst.label) + '</td><td' + (v.inventory && v.inventory.inv < 1 ? ' class="over"' : '') + '>' + (v.inventory ? fRF(v.inventory.inv) : '–') + '</td><td>' + (v.operating ? fRF(v.operating.op) : '–') + '</td></tr>'; }).join('') + '</tbody></table></div>';
+  }
+  h += '<div class="card-h"><h2>Design checks' + (R.bridge ? ', span ' + R.spanNo + ' (' + esc(R.beamName) + ')' : '') + '</h2><span class="status">' + esc(R.code) + ' · ' + esc(liveText(R.live || {})) + ' · ' + R.pois.length + ' points · ' + Math.round(R.uiMs) + ' ms</span></div>';
   const noShear = !R.shearChecked;
   h += '<div class="overall">' + (over.length ? '<b class="bad">' + over.length + ' of ' + c.length + ' checks exceed 1.0</b>' : R.pedOpen ? '<b class="ok">Gravity checks shown are satisfied' + (noShear ? ', shear not checked' : '') + '</b>' : noShear ? '<b class="warn">Checks run are satisfied — shear not checked</b>' : '<b class="ok">All design checks satisfied</b>') +
     (worst ? '<span>Highest ratio ' + f2(worst.ratio) + ' (' + esc(worst.label.toLowerCase()) + ')' + (R.pedOpen ? '. Not checked here, a separate analysis is needed: ' + esc(R.pedOpen.join('; ')) + '.' : '') + '</span>' : '') + '</div>';
@@ -3769,6 +3871,11 @@ function renderCharts() {
       { name: 'Mu, ' + LS + ' (+)', c: 'var(--s1)', pts: P.map(p => [p.x, p.z != null || p.isPier ? Math.max(p.MuP, 0) : null]) },
       { name: 'φMn (+), developed strands', c: 'var(--s1)', dash: true, pts: P.map(p => [p.x, p.Mr != null ? p.Mr : null]) },
     ];
+    if (R.negPois) {
+      const N = R.negPois, gap = (L, f) => L.flatMap((p, i) => (i && p.x - L[i - 1].x > 0.15 * R.spans[0] ? [[(p.x + L[i - 1].x) / 2, null], [p.x, f(p)]] : [[p.x, f(p)]])); // no line across a stretch without negative moment
+      se.push({ name: 'Mu, ' + LS + ' (−), continuous', c: 'var(--s2)', pts: gap(N, p => p.MuN) });
+      se.push({ name: '−φMn (−), deck steel', c: 'var(--s2)', dash: true, pts: gap(N, p => -p.MrN) });
+    }
     if (R.cont) {
       se.push({ name: 'Mu, ' + LS + ' (−)', c: 'var(--s2)', pts: P.map(p => [p.x, p.MuN < 0 ? p.MuN : null]) });
       se.push({ name: '−φMn (−), deck steel', c: 'var(--s2)', dash: true, pts: P.map(p => [p.x, p.MrN != null ? -p.MrN : null]) });
@@ -3900,10 +4007,10 @@ function renderSection() {
 
 // ---------------- tables ----------------
 function renderTables() {
-  if ((state.view.table === 'shear' && !R.shear.length) || (state.view.table === 'pier' && !R.cont)) state.view.table = 'poi';
+  if ((state.view.table === 'shear' && !R.shear.length) || (state.view.table === 'pier' && !R.cont && !R.negPois)) state.view.table = 'poi';
   const v = state.view.table, r = R;
   const btn = (id, t) => '<button type="button" data-table="' + id + '" aria-pressed="' + (v === id) + '">' + t + '</button>';
-  let h = '<div class="card-h"><h2>Results by location</h2></div><div class="tabs2">' + btn('poi', 'Moments and stresses') + (r.shear.length ? btn('shear', 'Shear') : '') + btn('rel', r.kind === 'deck' ? 'Storage' : 'Lifting') + (r.cont ? btn('pier', 'Piers') : '') + '</div>';
+  let h = '<div class="card-h"><h2>Results by location</h2></div><div class="tabs2">' + btn('poi', 'Moments and stresses') + (r.shear.length ? btn('shear', 'Shear') : '') + btn('rel', r.releaseLc > 0 ? (r.kind === 'deck' ? 'Storage' : 'Lifting') : 'Release') + (r.cont ? btn('pier', 'Piers') : r.negPois ? btn('pier', 'Deck steel over piers') : '') + '</div>';
   const L = r.limits;
   const oc = (val, lim, sgn) => (val != null && (sgn > 0 ? val > lim + 1e-9 : val < lim - 1e-9) ? ' class="over"' : '');
   if (v === 'poi' && r.lfd) {
@@ -3923,13 +4030,17 @@ function renderTables() {
       r.shear.map(q => '<tr><td>' + f2(q.x) + '</td><td class="l">' + esc((q.tags || []).join(', ')) + (q.useNeg ? ' (−M)' : '') + '</td><td>' + f1(q.Vu) + '</td><td>' + f0(q.Mu) + '</td><td>' + f2(q.dv) + '</td><td>' + f1(q.Vp) + '</td>' + (q.simp ? '<td>' + f1(q.simp.Vci) + '</td><td>' + f1(q.simp.Vcw) + '</td><td>' + f3(1 / Math.tan(q.theta * Math.PI / 180)) + '</td>' : '<td>' + f3(q.es * 1000) + '</td><td>' + f2(q.beta) + '</td><td>' + f1(q.theta) + '</td>') + '<td>' + f1(q.Vc) + '</td><td>' + f2(q.Av) + ' / ' + q.s + '</td><td>' + f1(q.Vs) + '</td><td>' + f1(0.9 * q.Vn) + '</td><td' + (q.ratio > 1 ? ' class="over"' : '') + '>' + f3(q.ratio) + '</td><td>' + (isFinite(q.sReq) ? f1(q.sReq) : '–') + '</td><td>' + f1(q.smax) + '</td><td' + (q.iRatio > 1 ? ' class="over"' : '') + '>' + f3(q.iRatio) + '</td><td>' + f0(q.Treq) + '</td><td>' + f0(q.TreqUsed) + '</td><td>' + f0(q.Tprov) + '</td><td' + (q.lRatio > 1 ? ' class="over"' : '') + '>' + f3(q.lRatio) + '</td></tr>').join('') +
       '</tbody></table></div><p class="hint" style="margin-top:8px">' + (r.shearMethod === 'simplified' ? 'Simplified procedure (5.7.3.4.3): Vc = min(Vci, Vcw), Vp through Vcw; Vi is the shear from the live-load position that gives Mmax; Mcre at the tension face (deck top in negative moment). Where the stirrups are below the minimum (5.7.2.5), the simplified procedure does not apply and the general procedure is used, with β from 5.7.3.4.2-2.' : 'General procedure (5.7.3.4.2) with prestress contribution in all regions (SSM 4.2.4.3.3).') + ' Interface and longitudinal-reinforcement columns are demand/capacity ratios.</p>';
   } else if (v === 'rel') {
-    h += '<p class="hint" style="margin-bottom:8px">' + esc(r.releaseHow) + '. Limits ' + (r.lfd ? '0.60f′ci = ' + f2(L.fciC) + ' ksi compression, ' + (r.lfd.relTension === 'none' ? 'the lesser of 200 psi and 3√f′ci' : '7.5√f′ci') + ' = ' + f3(L.fciT) + ' ksi tension (9.15.2.1).' : '0.65f′ci = ' + f2(L.fciC) + ' ksi compression, 0.24√f′ci = ' + f3(L.fciT) + ' ksi tension (with bonded reinforcement).') + '</p>';
-    h += '<div class="tbl-wrap"><table class="res"><thead><tr><th>z from beam end, ft</th><th>F<sub>t</sub>, k</th><th>e, in.</th><th>M self-weight, k-ft</th><th>Top, ksi</th><th>Bottom, ksi</th></tr></thead><tbody>' +
+    h += '<p class="hint" style="margin-bottom:8px">' + esc(r.releaseHow) + '. Limits ' + (r.lfd ? '0.60f′ci = ' + f2(L.fciC) + ' ksi compression, ' + (r.lfd.relTension === 'none' ? 'the lesser of 200 psi and 3√f′ci' : '7.5√f′ci') + ' = ' + f3(L.fciT) + ' ksi tension (9.15.2.1).' : '0.65f′ci = ' + f2(L.fciC) + ' ksi compression, 0.24√f′ci = ' + f3(L.fciT) + ' ksi tension (with bonded reinforcement).') + (r.iowa ? ' F<sub>i</sub> is at the jacking stress and e<sub>i</sub> on the transformed initial section, so elastic shortening is not subtracted (BDM 5.4.1.4.1.4).' : '') + '</p>';
+    h += '<div class="tbl-wrap"><table class="res"><thead><tr><th>z from beam end, ft</th><th>' + (r.iowa ? 'F<sub>i</sub>, k</th><th>e<sub>i</sub>, in.' : 'F<sub>t</sub>, k</th><th>e, in.') + '</th><th>M self-weight, k-ft</th><th>Top, ksi</th><th>Bottom, ksi</th></tr></thead><tbody>' +
       r.release.map(q => '<tr><td>' + f2(q.z) + '</td><td>' + f0(q.F) + '</td><td>' + f2(q.e) + '</td><td>' + f1(q.M) + '</td><td' + oc(q.ft, -L.fciT, -1) + '>' + f3(q.ft) + '</td><td' + oc(q.fb, L.fciC, 1) + '>' + f3(q.fb) + '</td></tr>').join('') + '</tbody></table></div>';
   } else if (v === 'pier' && r.lfd) {
     h += r.pierChecks.map(q => '<div class="detail" style="margin-bottom:12px"><div><h3>Pier ' + q.pier + ' — deck steel</h3><dl class="kv"><dt>A<sub>s</sub> / d<sub>s</sub></dt><dd>' + f2(q.As) + ' in.² / ' + f2(q.ds) + ' in.</dd><dt>Cracked NA from bottom</dt><dd>' + f2(q.x_na) + ' in.</dd><dt>Service M (DC2 + DW + LL + I)</dt><dd>' + f0(q.Ms) + ' k-ft</dd><dt>f<sub>s</sub></dt><dd>' + f2(q.fss) + ' ksi</dd><dt>z / d<sub>c</sub> / A</dt><dd>' + q.z + ' / ' + f2(q.dcc) + ' in. / ' + f1(q.Aef) + ' in.²</dd><dt>f<sub>s</sub> allowed (8.16.8.4)</dt><dd>' + f2(q.fsa) + ' ksi</dd><dt>Fatigue f<sub>f</sub> / allowed (8.16.8.3)</dt><dd>' + f2(q.df) + ' / ' + f2(q.dFth) + ' ksi</dd></dl></div>' +
       q.flange.map(fl => '<div><h3>Bottom flange at x = ' + f2(fl.x) + ' ft</h3><dl class="kv"><dt>F<sub>s</sub> / e</dt><dd>' + f0(fl.F) + ' k / ' + f2(fl.e) + ' in.</dd><dt>All loads</dt><dd>' + f3(fl.fA) + ' ≤ ' + f2(L.fc06) + '</dd><dt>Prestress + dead</dt><dd>' + f3(fl.fB) + ' ≤ ' + f2(L.fc04) + '</dd><dt>LL + ½(prestress + dead)</dt><dd>' + f3(fl.fF) + ' ≤ ' + f2(L.fc04) + '</dd></dl></div>').join('') + '</div>').join('') +
       '<p class="hint">Bottom-flange compression is checked one transfer length from the pier end of each beam with the cracked composite section, against the 9.15.2.2 limits.</p>';
+  } else if (v === 'pier' && r.negPois) {
+    h += '<div class="tbl-wrap"><table class="res"><thead><tr><th class="l">Location</th><th>M DC2</th><th>M DW</th><th>M LL−</th><th>Mu−</th><th>A<sub>s</sub> top, in.²</th><th>A<sub>s</sub> bottom, in.²</th><th>φMn−</th><th>Ratio</th></tr></thead><tbody>' +
+      r.negPois.map(q => { const x = q.MrN > 0 ? -q.MuN / q.MrN : Infinity; return '<tr><td class="l">' + esc(q.at) + (q.past ? ' †' : '') + '</td><td>' + f0(q.MDC2) + '</td><td>' + f0(q.MDW) + '</td><td>' + f0(q.MLLn) + '</td><td>' + f0(q.MuN) + '</td><td>' + f2(q.As.At) + '</td><td>' + f2(q.As.Ab) + '</td><td>' + f0(q.MrN) + '</td><td' + (x > 1 + 1e-9 ? ' class="over"' : '') + '>' + (isFinite(x) ? f2(x) : '∞') + '</td></tr>'; }).join('') +
+      '</tbody></table></div><p class="hint" style="margin-top:8px">Continuous girder on the CL pier spans, Strength I, k-ft per beam; bottom flange concrete ' + f2(r.bridge.fcPier) + ' ksi, the lowest of the beams.' + (r.negPois.some(q => q.past) ? ' † Past the added bars, which stop at the eighth points of the spans (BDM 5.4.1.4.1.7): reported, not checked. Enter a cut-off length to check them.' : '') + '</p>';
   } else if (v === 'pier') {
     h += r.pierChecks.map(q => '<div class="detail" style="margin-bottom:12px"><div><h3>Pier ' + q.pier + ' — deck steel</h3><dl class="kv"><dt>A<sub>s</sub> / d<sub>s</sub></dt><dd>' + f2(q.As) + ' in.² / ' + f2(q.ds) + ' in.</dd><dt>Cracked NA from bottom</dt><dd>' + f2(q.x_na) + ' in.</dd><dt>I<sub>cr</sub> / S<sub>bc</sub></dt><dd>' + f0(q.Icr) + ' / ' + f0(q.Sbc) + '</dd><dt>Service I M</dt><dd>' + f0(q.Ms) + ' k-ft</dd><dt>f<sub>ss</sub></dt><dd>' + f2(q.fss) + ' ksi</dd><dt>Spacing limit (5.6.7)</dt><dd>' + f2(q.sAllow) + ' in. (provided ' + q.sProv + ')</dd><dt>Fatigue Δf / (ΔF)<sub>TH</sub></dt><dd>' + f2(q.df) + ' / ' + f2(q.dFth) + ' ksi</dd></dl></div>' +
       q.flange.map(fl => '<div><h3>Bottom flange at x = ' + f2(fl.x) + ' ft</h3><dl class="kv"><dt>F<sub>s</sub> / e</dt><dd>' + f0(fl.F) + ' k / ' + f2(fl.e) + ' in.</dd><dt>Service I, all loads</dt><dd>' + f3(fl.fA) + ' ≤ ' + f2(L.fc06) + '</dd><dt>Service I, permanent</dt><dd>' + f3(fl.fB) + ' ≤ ' + f2(L.fc045) + '</dd><dt>Fatigue I</dt><dd>' + f3(fl.fF) + ' ≤ ' + f2(L.fFat) + '</dd></dl></div>').join('') + '</div>').join('') +
@@ -3986,7 +4097,7 @@ function renderMethod() {
   if (R.iowa) {
     const items = [
       '<b>Iowa DOT policies.</b> AASHTO LRFD 10th Edition (2024) with the Iowa LRFD Bridge Design Manual 5.4 (PPCB, July 2026), applied whenever a BTB–BTE section is selected. Section properties from BDM Fig. 5.4.1.1.1; the 73 standard beams (BSB sheets 4700–4790) give the strand patterns, debonding, concrete strengths and stirrups. Iowa designed the standard beams to the 8th Edition (2017) with LEAP Bridge Concrete.',
-      '<b>Analysis (5.4.1.4.1.1).</b> Every strength and service check uses the simple span, also when the bridge is made continuous: DC1 (beam, deck, haunch, steel diaphragms) on the noncomposite beam, DC2, DW and HL-93 on the composite beam. Made continuous, a second analysis of the continuous girder gives the deck steel over the piers (Strength I −M and crack control), the live-load deflection and the long-term camber multiplier; compression from continuity is not checked and creep and shrinkage moments are not considered.',
+      '<b>Analysis (5.4.1.4.1.1).</b> Every strength and service check uses the simple span, also when the bridge is made continuous: DC1 (beam, deck, haunch, steel diaphragms) on the noncomposite beam, DC2, DW and HL-93 on the composite beam. Each span is its own simple span from CL bearing to CL bearing (5.4.1.1.4), with its own standard beam where one is chosen; x is measured from the left bearing of the span. Made continuous, a second analysis of the continuous girder on the CL pier spans gives the deck steel over the piers (Strength I −M from DC2, DW and live load, the loads applied after the deck cures; one stiffness and bottom-flange strength, from the lowest f′<sub>c</sub> of the beams), the live-load deflection and the long-term camber multiplier; compression from continuity is not checked and creep and shrinkage moments are not considered.',
       '<b>Sections and materials (5.4.1.4.1.2, 5.4.1.4.1.4).</b> E<sub>c</sub> by Eq. 5.4.2.4-1 with w<sub>c</sub> = 0.150 kcf for beams, K<sub>1</sub> = 1; 0.6 in. strands, E<sub>p</sub> = 28,500 ksi, jacked to 72.6% f<sub>pu</sub> (196.0 ksi, 42.54 k each); transfer length 60d<sub>b</sub>. Stresses on transformed sections (bonded strands only), so elastic shortening is not subtracted separately. Composite section with the deck reduced 0.75 in. for wear and a 0.5 in. haunch; 1.5 in. haunch for weight. Effective width = tributary width (4.6.2.6.1).',
       '<b>Loads (5.4.1.2.1).</b> Steel diaphragms 0.50 k (interior) or 0.25 k (exterior) as DC1 point loads, one at midspan up to 120 ft, else two at 20 ft each side of midspan (5.4.1.4.2). 20 psf future wearing surface over the roadway, shared equally. Rails shared equally for roadways of 44 ft or less; wider, each rail ½ to the exterior beam and ¼ to each of the next two beams.',
       '<b>Distribution (5.4.1.2.2).</b> Table 4.6.2.2.2b-1 interior factors with the shear skew correction and no moment skew reduction. Exterior beam: lever rule for one lane (m = 1.2, or 1.0 by option), e × interior for two or more lanes; no rigid-body (piles) analysis. Fatigue: one lane without m.',
@@ -3994,6 +4105,7 @@ function renderMethod() {
       '<b>Stresses (5.4.1.4.1.3).</b> Release at transfer, 60d<sub>b</sub> from the beam ends with the beam on its ends (or at the lifting points when entered): 0.65f′<sub>ci</sub> compression, 0.24√f′<sub>ci</sub> tension with bonded reinforcement. Service I 0.45f′<sub>c</sub> permanent and 0.60f′<sub>c</sub> all loads; Service III 0.19√f′<sub>c</sub> ≤ 0.60 ksi with 0.8LL; Fatigue I 0.40f′<sub>c</sub>. These stresses are enveloped over hold-downs at 0.35L and 0.40L and the deflected-strand group ±1 in. at the beam end (5.4.1.4.1.5).',
       '<b>Strands (5.4.1.4.1.5).</b> Debonding ≤ 25% of the strands and ≤ 40% of a row, ≤ 6 terminated at a section (≤ 4 when 10 or fewer are debonded), terminations 60d<sub>b</sub> apart, lengths ≤ min(0.2L, L/2 − ℓ<sub>d</sub>), preferably ≥ 6 ft, not in the bottom row; deflected strands 25–33%; f′<sub>ci</sub> ≤ 7.5 ksi (8.0 as needed), f′<sub>c</sub> ≤ 10 ksi.',
       '<b>Strength (5.4.1.4.1.7, 5.4.1.4.1.8).</b> Flexure, shear (general procedure) and longitudinal reinforcement as for the IDOT beams; interface shear with all loads on b<sub>vi</sub> = top flange width − 4 in. (2 in. smooth strips at the edges), roughened surface.',
+      '<b>Deck steel over the piers (5.4.1.4.1.7).</b> With the cut-off left blank the added bars stop at the eighth points of the spans, the Bureau\'s detail; −M is checked over the bars\' length, and an excess on the full-length bars past it is given as a warning, with the length the moment calls for. With a cut-off entered, −M is checked on both sides of it.',
       '<b>Camber and deflection (5.4.1.4.1.9).</b> Instantaneous camber at release (transformed section, E<sub>ci</sub>, beam on its ends) × 0.85 (f′<sub>ci</sub> ≤ 6 ksi) or 0.95 for the initial camber, × 1.85 (initial ≤ 1.5 in.) or 1.60 for the camber after losses. Deck, haunch and diaphragm deflection Δ<sub>i</sub>; long-term Δ<sub>p</sub> = Δ<sub>i</sub>/4 × 1, ¾ (end span) or ½ (interior span). Live load: 3.6.1.3.2, all lanes with multiple presence on all beams, L/800 (L/1000 preferred; L/1000 with pedestrians).',
       '<b>Rating.</b> HL-93 LRFR (MBE 6A) as for the IDOT beams, on the simple-span design; deck steel at the piers (−M) from the continuous analysis.',
     ];
@@ -4094,13 +4206,13 @@ $('#c-report').addEventListener('click', async e => {
   // never pair edited inputs with old results: finish any pending run on the current input first
   clearTimeout(timer); if (!R || Rkey !== curKey()) runNow();
   if (!R || Rkey !== curKey()) { $('#repStatus').textContent = 'No report: the current input does not run. Correct the input error first.'; return; }
-  const runModel = Rmodel, runRes = R;
+  const runModel = Rmodel, runRes = RB, spanNo = RB.bySpan && $('#repSpan').value === 'one' ? R.spanNo : 0;
   const mode = b.dataset.mode; b.setAttribute('aria-busy', 'true'); $('#repStatus').textContent = 'Building the PDF…';
   await new Promise(r => setTimeout(r, 30));
   try {
     const meta = Object.assign({}, M().report); document.querySelectorAll('#c-report [data-rep]').forEach(el => { meta[el.dataset.rep] = el.value.trim(); });
     const notes = [...document.querySelectorAll('#c-method li')].map(li => li.innerText.replace(/\s+/g, ' ').trim()).filter(Boolean);
-    const bytes = await PPCReport.build(runModel, runRes, { mode, meta, appVersion: APP_VERSION, methodNotes: notes });
+    const bytes = await PPCReport.build(runModel, runRes, { mode, meta, appVersion: APP_VERSION, methodNotes: notes, spanNo });
     const base = (meta.structure || runRes.shapeData.name || 'ppc').replace(/[^\w.-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60) || 'ppc';
     const st = await saveFile(base + '_' + ({ summary: 'summary', tenth: 'calc-tenth', all: 'calc-all' })[mode] + '.pdf', bytes);
     $('#repStatus').textContent = st === 'declined' ? 'Download declined.' : 'PDF ready · ' + (bytes.length / 1024).toFixed(0) + ' KB';
@@ -4119,6 +4231,7 @@ function bindRail() {
     if (a === 'addst') { const st = m.stirrups = m.stirrups || []; const last = st[st.length - 1]; st.push({ from: last ? last.to : 0, to: 1, Av: last ? last.Av : 0.62, s: 12 }); }
     if (a === 'delst') m.stirrups.splice(+b.dataset.i, 1);
     if (a === 'addpv') liveOf(m).permits.vehicles.push({ name: '', w: '', s: '' });
+    if (a === 'pickspans') iaPickBySpan(m);
     if (a === 'delpv') liveOf(m).permits.vehicles.splice(+b.dataset.i, 1);
     renderRail(); schedule();
   });
@@ -4136,6 +4249,7 @@ function onRail(ev) {
       if (!sb && m.stirMode === 'std' && !D.stirrups[m.shape]) { const pb = iaStdBeamPrev; m.stirMode = 'entered'; if (pb) m.stirrups = iaZones(pb); } }
     renderRail(); schedule(); return;
   }
+  if (el.dataset.sb) { if (ev.type !== 'change') return; const b = m.spans.map((_, k) => (m.spanBeams || [])[k] || ''); b[+el.dataset.sb] = el.value; m.spanBeams = b; schedule(); return; }
   if (el.dataset.pr) { const [i, k] = el.dataset.pr.split('.'); const r = m.pattern.rows[+i]; r[k] = k === 'row' ? el.value : +el.value || 0; schedule(); return; }
   if (el.dataset.pv) { const [i, k] = el.dataset.pv.split('.'); const v = liveOf(m).permits.vehicles[+i]; if (v) v[k] = el.value; refreshLive(); schedule(); return; }
   if (el.dataset.st) { const [i, k] = el.dataset.st.split('.'); const v = el.value.trim(); m.stirrups[+i][k] = v === '' || !isFinite(+v) ? v : +v; schedule(); return; }
@@ -4145,7 +4259,7 @@ function onRail(ev) {
   let v = t === 'bool' ? el.checked : t === 'list' ? el.value.split(/[\s,;]+/).filter(Boolean).map(Number) : t === 'num' ? (el.value === '' ? 0 : +el.value) : el.value;
   if (k.startsWith('live.')) liveOf(m);
   if (t === 'num' && !isFinite(v)) return;
-  if ((k === 'deck.beff' || k === 'deck.btrib' || ['live.ped.width', 'live.ped.clear', 'live.ped.dfVeh', 'live.permits.adtt', 'live.permits.gDesign', 'live.permits.im', 'rating.phiS', 'rating.gDC', 'rating.gDW', 'rating.gLinv', 'rating.gLop', 'rating.gS3', 'lfd.z', 'lfd.A2inv', 'lfd.A2op', 'lfdDF.M', 'lfdDF.V', 'lfdDF.end', 'iowa.jack', 'iowa.diaP', 'deck.tStruct'].includes(k)) && el.value.trim() === '') v = null;
+  if ((k === 'deck.beff' || k === 'deck.btrib' || ['live.ped.width', 'live.ped.clear', 'live.ped.dfVeh', 'live.permits.adtt', 'live.permits.gDesign', 'live.permits.im', 'rating.phiS', 'rating.gDC', 'rating.gDW', 'rating.gLinv', 'rating.gLop', 'rating.gS3', 'lfd.z', 'lfd.A2inv', 'lfd.A2op', 'lfdDF.M', 'lfdDF.V', 'lfdDF.end', 'iowa.jack', 'iowa.diaP', 'deck.tStruct'].includes(k) || (k === 'neg.cutoff' && isIA(m))) && el.value.trim() === '') v = null;
   if (k === 'stirMode' && v === 'entered' && iaStdBeam(m)) m.stirrups = iaZones(iaStdBeam(m)); // start from the sheet's stirrups
   setP(m, k, v);
   if (k === 'S' || k === 'overhang' || k === 'girder') { const ph = widthPH(m); document.querySelectorAll('[data-k="deck.beff"]').forEach(e => { e.placeholder = ph.beff; }); document.querySelectorAll('[data-k="deck.btrib"]').forEach(e => { e.placeholder = ph.trib; }); }
@@ -4156,9 +4270,10 @@ function onRail(ev) {
       const pl = D.patterns[v] || []; const L = (m.spans || [100])[0];
       if (sh.fam === 'IA') { // Iowa: the standard beam nearest the first span (the shortest that reaches it), with the Iowa section defaults
         const pick = pl.find(p => D.iowa[p.name] && D.iowa[p.name].span >= L - 1e-6) || pl[pl.length - 1];
-        m.pattern = { name: pick.name, table: pick.table }; iaDefaults(m, D.iowa[pick.name]); iaApplyBeam(m, D.iowa[pick.name]);
+        m.pattern = { name: pick.name, table: pick.table }; iaDefaults(m, D.iowa[pick.name]); iaApplyBeam(m, D.iowa[pick.name]); if (iaMulti(m)) iaPickBySpan(m); else delete m.spanBeams;
       } else {
         if (m.deck) { delete m.deck.tStruct; delete m.deck.haunchInProps; }
+        delete m.spanBeams; if (m.neg && m.neg.cutoff == null) { m.neg = defI().neg; m.pierBrg = defI().pierBrg; m.ext = defI().ext; } // the Iowa pier details
         const fit = pl.filter(p => !(+p.minSpan > L)); const pick = (fit.length ? fit[fit.length - 1] : pl[0]);
         m.pattern = pick ? { name: pick.name, table: pick.table } : { custom: true, rows: [] };
         if (!D.stirrups[v] && m.stirMode === 'std') m.stirMode = 'entered';
@@ -4168,12 +4283,13 @@ function onRail(ev) {
     }
     renderRail();
   }
-  if ((k === 'continuous' || k === 'spans' || k === 'stirMode' || ['live.design', 'live.permit', 'live.permits.type', 'live.permits.crawl', 'live.ped.noVehicle', 'live.ped.mpf', 'code', 'lfd.release'].includes(k)) && ev.type === 'change') renderRail();
+  if ((k === 'continuous' || k === 'spans' || (k === 'pierBrg' && iaMulti(m)) || k === 'stirMode' || ['live.design', 'live.permit', 'live.permits.type', 'live.permits.crawl', 'live.ped.noVehicle', 'live.ped.mpf', 'code', 'lfd.release'].includes(k)) && ev.type === 'change') renderRail();
   else if (k.startsWith('live.') || ['S', 'overhang', 'girder', 'roadway', 'parapetWidth', 'shape'].includes(k)) refreshLive();
   schedule();
 }
 document.addEventListener('click', ev => {
   const c = ev.target.closest('[data-chart]'); if (c) { state.view.chart = c.dataset.chart; renderCharts(); save(); return; }
+  const sp = ev.target.closest('[data-span]'); if (sp && RB && RB.bySpan) { state.view.iaSpan = +sp.dataset.span; showSpan(); renderAll(); const nb = document.querySelector('[data-span="' + sp.dataset.span + '"]'); if (nb) nb.focus(); save(); return; }
   const t = ev.target.closest('[data-table]'); if (t) { state.view.table = t.dataset.table; renderTables(); save(); return; }
   const f = ev.target.closest('#famsel button'); if (f) { setFam(f.dataset.fam); return; }
   if (ev.target.id === 'copybtn') { const ta = $('#iotxt'); const done = () => { $('#iostat').textContent = 'Copied.'; }; try { navigator.clipboard.writeText(ta.value).then(done, () => { ta.select(); $('#iostat').textContent = 'Select-all done; copy with your keyboard.'; }); } catch (e) { ta.select(); } }
